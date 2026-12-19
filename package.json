@@ -1,21 +1,23 @@
 {
   "name": "micro-gpt-cristal",
-  "version": "1.0.0",
-  "description": "Micro-Transformer GPT construido desde cero en JavaScript puro: entrena en vivo en el navegador e inspecciona atención causal, Q·K·V, activaciones GELU, Logit Lens, PCA de embeddings y cirugía de cabezas.",
+  "version": "2.0.0",
+  "description": "Micro-Transformer GPT Pre-Norm con BPE construido desde cero en JavaScript puro y paridad 1:1 en Python: atención causal, Árbol Beam de 3 pasos, cirugía ΔKL, Rastreo Causal (Activation Patching), Logit Lens, PCA 2D exacta y entrenamiento en vivo.",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "pretrain": "node scripts/pretrain.mjs",
+    "train-presets": "node scripts/train_presets.mjs",
     "serve": "python3 -m http.server 8765"
   },
   "keywords": [
     "transformer",
     "gpt",
+    "bpe",
     "mechanistic-interpretability",
+    "activation-patching",
+    "causal-tracing",
     "logit-lens",
-    "attention-visualization",
-    "machine-learning",
-    "javascript"
+    "javascript",
+    "python"
   ],
   "author": "Andres De La Torre F.",
   "license": "MIT"
