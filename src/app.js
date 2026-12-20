@@ -55,6 +55,11 @@ class MicroGPTStudio {
   constructor() {
     this.i18n = createTranslator('es');
     this.theme = 'light';
+    this.viewMode = 'guided';
+    this.activeLesson = 0;
+    this.lessonsDone = new Set();
+    this.lessonsVisible = true;
+    this._tempToggleLow = true;
     this.activeTab = 'explore';
     this.presetId = 'codigo-js';
     this.presetsBundle = null;
@@ -94,18 +99,32 @@ class MicroGPTStudio {
 
     this._cacheDom();
     this._bindEvents();
+    this.setLanguage('es', false);
+    this.setView('guided');
+    this._selectLesson(0);
     this._bootstrap();
   }
 
   _cacheDom() {
     const id = (x) => document.getElementById(x);
     this.el = {
+      btnViewGuided: id('btn-view-guided'),
+      btnViewLab: id('btn-view-lab'),
+      btnOpenLab: id('btn-open-lab'),
       presetSelect: id('preset-select'),
       btnLang: id('btn-lang'),
       btnTheme: id('btn-theme'),
       btnShare: id('btn-share'),
       btnExport: id('btn-export'),
       inputImport: id('input-import'),
+
+      lessonStrip: id('lesson-strip'),
+      lessonBody: id('lesson-body'),
+      btnToggleLessons: id('btn-toggle-lessons'),
+      lessonTitle: id('lesson-title'),
+      lessonDesc: id('lesson-desc'),
+      btnLessonTry: id('btn-lesson-try'),
+      btnLessonNext: id('btn-lesson-next'),
 
       metricStep: id('metric-step'),
       metricLoss: id('metric-loss'),
@@ -132,6 +151,7 @@ class MicroGPTStudio {
       exploreLayerSelect: id('explore-layer-select'),
       exploreHeadSelect: id('explore-head-select'),
       exploreHeadTag: id('explore-head-tag'),
+      arcPlainSummary: id('arc-plain-summary'),
       arcHoverReadout: id('arc-hover-readout'),
       arcsSvg: id('attention-arcs-svg'),
       exploreEntropyReadout: id('explore-entropy-readout'),
@@ -139,6 +159,7 @@ class MicroGPTStudio {
       nextTokenBars: id('next-token-bars'),
       beamHoverReadout: id('beam-hover-readout'),
       beamTreeSvg: id('beam-tree-svg'),
+      parallelCard: id('parallel-card'),
 
       btnScanKl: id('btn-scan-kl'),
       btnResetSurgery: id('btn-reset-surgery'),
@@ -197,6 +218,35 @@ class MicroGPTStudio {
   }
 
   _bindEvents() {
+    // Modo Guiado / Laboratorio
+    this.el.btnViewGuided.addEventListener('click', () => this.setView('guided'));
+    this.el.btnViewLab.addEventListener('click', () => this.setView('lab'));
+    this.el.btnOpenLab.addEventListener('click', () => this.setView('lab'));
+
+    this.el.btnToggleLessons.addEventListener('click', () => {
+      this.lessonsVisible = !this.lessonsVisible;
+      this.el.lessonBody.hidden = !this.lessonsVisible;
+      this.el.btnToggleLessons.textContent = this.lessonsVisible
+        ? this.i18n.t('btnHideLessons')
+        : this.i18n.t('btnShowLessons');
+    });
+
+    document.querySelectorAll('.lesson-tab').forEach((tab) => {
+      tab.addEventListener('click', () => this._selectLesson(Number(tab.dataset.lesson)));
+    });
+    this.el.btnLessonTry.addEventListener('click', () => this._runLesson(this.activeLesson));
+    this.el.btnLessonNext.addEventListener('click', () => this._selectLesson((this.activeLesson + 1) % 6));
+
+    document.querySelectorAll('.btn-help[data-help]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(btn.dataset.help);
+        if (!target) return;
+        const open = target.hidden;
+        target.hidden = !open;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+    });
+
     // Pestañas
     this.el.tabBtns.forEach((btn) => {
       btn.addEventListener('click', () => this.switchTab(btn.dataset.tab));
@@ -512,7 +562,110 @@ class MicroGPTStudio {
     this.el.causalFoilSelect.value = String(fId);
   }
 
+  setView(mode) {
+    this.viewMode = mode === 'lab' ? 'lab' : 'guided';
+    document.body.setAttribute('data-view', this.viewMode);
+    this.el.btnViewGuided.classList.toggle('is-active', this.viewMode === 'guided');
+    this.el.btnViewLab.classList.toggle('is-active', this.viewMode === 'lab');
+    if (this.viewMode === 'guided' && ['causal', 'embed', 'train'].includes(this.activeTab)) {
+      this.switchTab('explore', Boolean(this.model));
+    }
+  }
+
+  _selectLesson(idx) {
+    this.activeLesson = Math.max(0, Math.min(5, idx));
+    const n = this.activeLesson + 1;
+    this.el.lessonTitle.textContent = this.i18n.t(`l${n}Title`);
+    this.el.lessonDesc.textContent = this.i18n.t(`l${n}Body`);
+    this.el.btnLessonTry.textContent = this.i18n.t(`l${n}Action`);
+    document.querySelectorAll('.lesson-tab').forEach((tab) => {
+      const ti = Number(tab.dataset.lesson);
+      tab.classList.toggle('is-active', ti === this.activeLesson);
+      tab.classList.toggle('is-done', this.lessonsDone.has(ti));
+    });
+  }
+
+  _runLesson(idx) {
+    if (!this.model || !this.tokenizer) return;
+    this.lessonsDone.add(idx);
+
+    if (idx === 0) {
+      this.switchTab('explore', false);
+      this.generateOneToken();
+    } else if (idx === 1) {
+      if (this.presetId !== 'codigo-js') {
+        this.el.presetSelect.value = 'codigo-js';
+        this.loadPreset('codigo-js');
+      }
+      this.switchTab('explore', false);
+      const ids = this._getContextIds();
+      const trace = this.model.forward(ids);
+      const t = trace.T - 1;
+      this.inspectedPos = t;
+      // Buscar cabeza (l, h) con mayor peso hacia un token anterior s < t
+      let bestL = 0;
+      let bestH = 0;
+      let bestS = 0;
+      let bestW = -1;
+      for (let l = 0; l < this.model.config.nLayers; l++) {
+        for (let h = 0; h < this.model.config.nHeads; h++) {
+          const rowOff = h * trace.T * trace.T + t * trace.T;
+          for (let s = 1; s < t; s++) {
+            const w = trace.layers[l].attn[rowOff + s];
+            if (w > bestW) {
+              bestW = w;
+              bestL = l;
+              bestH = h;
+              bestS = s;
+            }
+          }
+        }
+      }
+      this.activeLayer = bestL;
+      this.activeHead = bestH;
+      this.inspectedKeyPos = bestS;
+      this.renderAll();
+    } else if (idx === 2) {
+      this.switchTab('explore', false);
+      this.temperature = this._tempToggleLow ? 0.2 : 1.5;
+      this._tempToggleLow = !this._tempToggleLow;
+      this.el.tempSlider.value = String(this.temperature);
+      this.el.tempValue.textContent = this.temperature.toFixed(2);
+      this._lastKlScan = null;
+      this.renderAll();
+    } else if (idx === 3) {
+      this.switchTab('xray', false);
+      this.model.resetSurgery();
+      this._runKlScan();
+      const top = this._lastKlScan?.heads?.[0];
+      if (top) {
+        this.model.surgery.headScales[top.layer][top.head] = 0;
+        this.activeLayer = top.layer;
+        this.activeHead = top.head;
+        this.statusText =
+          this.i18n.lang === 'en'
+            ? `Muted L${top.layer + 1}·H${top.head + 1} (ΔKL ${top.kl.toFixed(2)}b)`
+            : `Cabeza L${top.layer + 1}·H${top.head + 1} silenciada (ΔKL ${top.kl.toFixed(2)}b)`;
+      }
+      this.renderAll();
+      this.el.parallelCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (idx === 4) {
+      this.switchTab('lens', true);
+    } else if (idx === 5) {
+      this.setView('lab');
+      this.switchTab('train', true);
+      this.runStepsBurst(25);
+    }
+    this._selectLesson(idx);
+  }
+
   switchTab(tabId, shouldRender = true) {
+    if (['causal', 'embed', 'train'].includes(tabId) && this.viewMode === 'guided') {
+      this.viewMode = 'lab';
+      document.body.setAttribute('data-view', 'lab');
+      this.el.btnViewGuided.classList.remove('is-active');
+      this.el.btnViewLab.classList.add('is-active');
+    }
     this.activeTab = tabId;
     this.el.tabBtns.forEach((b) => {
       const active = b.dataset.tab === tabId;
@@ -540,6 +693,10 @@ class MicroGPTStudio {
     });
     this.el.btnTheme.textContent =
       this.theme === 'light' ? this.i18n.t('themeDark') : this.i18n.t('themeLight');
+    this.el.btnToggleLessons.textContent = this.lessonsVisible
+      ? this.i18n.t('btnHideLessons')
+      : this.i18n.t('btnShowLessons');
+    this._selectLesson(this.activeLesson);
     if (shouldRender && this.model) this.renderAll();
   }
 
@@ -952,6 +1109,32 @@ class MicroGPTStudio {
     this.el.exploreHeadSelect.value = String(this.activeHead);
     const hScale = this.model.surgery.headScales[this.activeLayer][this.activeHead];
     this.el.exploreHeadTag.textContent = `L${this.activeLayer + 1}·H${this.activeHead + 1}${hScale !== 1 ? ` (${hScale}×)` : ''}`;
+
+    // Resumen en lenguaje cotidiano: ¿a qué pista anterior está mirando más esta cabeza?
+    if (this.el.arcPlainSummary) {
+      const t = this.inspectedPos;
+      const rowOff = this.activeHead * trace.T * trace.T + t * trace.T;
+      let bestS = 0;
+      let bestW = -1;
+      for (let s = 0; s <= t; s++) {
+        const w = trace.layers[this.activeLayer].attn[rowOff + s];
+        if (w > bestW) {
+          bestW = w;
+          bestS = s;
+        }
+      }
+      const qTok = this.tokenizer.formatToken(trace.ids[t]);
+      const kTok = this.tokenizer.formatToken(trace.ids[bestS]);
+      const pct = Math.round(Math.max(0, bestW) * 100);
+      this.el.arcPlainSummary.textContent =
+        this.i18n.lang === 'en'
+          ? hScale === 0
+            ? `L${this.activeLayer + 1}·H${this.activeHead + 1} is muted (0×) — its reading focus is currently turned off.`
+            : `After "${qTok}", head L${this.activeLayer + 1}·H${this.activeHead + 1} focuses most on "${kTok}" (${pct}%).`
+          : hScale === 0
+            ? `L${this.activeLayer + 1}·H${this.activeHead + 1} está apagada (0×): su foco de lectura está silenciado.`
+            : `Para decidir qué sigue tras "${qTok}", L${this.activeLayer + 1}·H${this.activeHead + 1} mira sobre todo a "${kTok}" (${pct}%).`;
+    }
 
     renderAttentionArcs(this.el.arcsSvg, {
       model: this.model,

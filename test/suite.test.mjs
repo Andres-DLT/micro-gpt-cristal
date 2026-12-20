@@ -210,6 +210,15 @@ test('6. Auditoría DOM e i18n: todos los IDs de src/app.js existen en index.htm
     assert.ok(htmlIds.has(refId), `ID "${refId}" referenciado en src/app.js no existe en index.html`);
   }
 
+  // Paridad exacta de claves ES y EN
+  const esKeys = Object.keys(I18N.es).sort();
+  const enKeys = Object.keys(I18N.en).sort();
+  assert.deepEqual(esKeys, enKeys, 'Las claves i18n en ES y EN deben coincidir exactamente');
+
+  for (const [, helpId] of html.matchAll(/data-help="([^"]+)"/g)) {
+    assert.ok(htmlIds.has(helpId), `Drawer de ayuda "${helpId}" faltante en index.html`);
+  }
+
   const i18nKeys = Array.from(html.matchAll(/data-i18n="([^"]+)"/g), (m) => m[1]);
   assert.ok(i18nKeys.length > 30);
   for (const key of i18nKeys) {

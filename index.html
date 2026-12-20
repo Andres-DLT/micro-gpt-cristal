@@ -6,7 +6,7 @@
   <title>Micro-GPT · Caja de Cristal — Transformer BPE e Interpretabilidad</title>
   <meta name="description" content="Micro-Transformer GPT Pre-Norm con BPE construido desde cero en JavaScript puro y paridad 1:1 en Python: atención causal, Árbol Beam de 3 pasos, cirugía ΔKL, Rastreo Causal (Activation Patching), Logit Lens, PCA 2D exacta y entrenamiento en vivo.">
   <meta property="og:title" content="Micro-GPT · Caja de Cristal">
-  <meta property="og:description" content="Laboratorio de interpretabilidad mecanicista para un Transformer GPT real con BPE entrenado desde cero.">
+  <meta property="og:description" content="Laboratorio visual educativo de interpretabilidad mecanicista para un Transformer GPT real con BPE entrenado desde cero.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,7 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/styles.css">
 </head>
-<body>
+<body data-view="guided">
   <div class="app-shell">
     <!-- Cabecera editorial -->
     <header class="masthead">
@@ -23,14 +23,19 @@
         <div>
           <h1 data-i18n="appTitle">Micro-GPT · Caja de Cristal</h1>
           <p class="masthead-subtitle" data-i18n="appSubtitle">
-            Transformer GPT Pre-Norm con BPE desde cero (JS + paridad 1:1 en Python): atención, Beam Search, cirugía ΔKL, Rastreo Causal, Logit Lens y entrenamiento en vivo.
+            Abre un modelo de lenguaje real tipo ChatGPT en tu navegador: mira qué pistas lee para adivinar la siguiente pieza y apaga partes de su cerebro en vivo.
           </p>
         </div>
       </div>
 
       <div class="masthead-controls">
+        <div class="view-toggle" role="group" aria-label="Nivel de interfaz">
+          <button type="button" id="btn-view-guided" class="seg-btn is-active" data-view-target="guided" data-i18n="viewGuided">Guiado</button>
+          <button type="button" id="btn-view-lab" class="seg-btn" data-view-target="lab" data-i18n="viewLab">Laboratorio</button>
+        </div>
+
         <label class="field-compact">
-          <span data-i18n="presetLabel">Checkpoint</span>
+          <span data-i18n="presetLabel">Modelo</span>
           <select id="preset-select" aria-label="Seleccionar checkpoint preentrenado">
             <option value="codigo-js">Micro-Coder JS</option>
             <option value="prosa-es">Prosa y Tercetos ES</option>
@@ -39,11 +44,11 @@
         </label>
 
         <div class="utility-bar">
-          <button type="button" id="btn-lang" class="btn btn-ghost mono" title="Cambiar idioma ES / EN">ES / EN</button>
+          <button type="button" id="btn-lang" class="btn btn-ghost mono" title="Cambiar idioma ES / EN">ES / en</button>
           <button type="button" id="btn-theme" class="btn btn-ghost" data-i18n="themeDark">Oscuro</button>
-          <button type="button" id="btn-share" class="btn btn-ghost" data-i18n="shareBtn">Compartir enlace</button>
-          <button type="button" id="btn-export" class="btn btn-ghost" data-i18n="exportBtn">Exportar .json</button>
-          <label class="btn btn-ghost file-btn">
+          <button type="button" id="btn-share" class="btn btn-ghost lab-only" data-i18n="shareBtn">Compartir enlace</button>
+          <button type="button" id="btn-export" class="btn btn-ghost lab-only" data-i18n="exportBtn">Exportar .json</button>
+          <label class="btn btn-ghost file-btn lab-only">
             <span data-i18n="importBtn">Importar .json</span>
             <input type="file" id="input-import" accept="application/json,.json" hidden>
           </label>
@@ -53,23 +58,23 @@
 
     <!-- Barra de telemetría -->
     <section class="telemetry-strip" aria-label="Métricas del modelo">
-      <div class="metric">
+      <div class="metric lab-only">
         <span class="metric-label" data-i18n="mStep">Paso</span>
         <strong id="metric-step" class="metric-value mono">0</strong>
       </div>
       <div class="metric">
-        <span class="metric-label" data-i18n="mLoss">Loss (train / val)</span>
+        <span class="metric-label" data-i18n="mLoss">Error de aprendizaje (Loss)</span>
         <strong id="metric-loss" class="metric-value mono">—</strong>
-        <span id="metric-baseline" class="metric-sub mono">azar ln(V) = —</span>
+        <span id="metric-baseline" class="metric-sub mono lab-only">azar ln(V) = —</span>
       </div>
       <div class="metric">
-        <span class="metric-label" data-i18n="mPpl">Perplejidad</span>
+        <span class="metric-label" data-i18n="mPpl">Duda (Perplejidad)</span>
         <strong id="metric-ppl" class="metric-value mono">—</strong>
       </div>
       <div class="metric">
-        <span class="metric-label" data-i18n="mParams">Parámetros · BPE</span>
+        <span class="metric-label" data-i18n="mParams">Tamaño del cerebro</span>
         <strong id="metric-params" class="metric-value mono">—</strong>
-        <span id="metric-arch" class="metric-sub mono">3L · 4H · d=40</span>
+        <span id="metric-arch" class="metric-sub mono lab-only">3L · 4H · d=40</span>
       </div>
       <div class="metric metric-status">
         <span class="metric-label" data-i18n="mStatus">Estado</span>
@@ -77,11 +82,37 @@
       </div>
     </section>
 
+    <!-- RECORRIDO EDUCATIVO VISUAL (6 EXPERIMENTOS EN 1 CLIC) -->
+    <section id="lesson-strip" class="lesson-card" aria-label="Recorrido interactivo">
+      <div class="lesson-top">
+        <span class="lesson-kicker" data-i18n="lessonsHeader">Aprende viendo y tocando (6 experimentos rápidos)</span>
+        <div class="lesson-tabs" role="tablist">
+          <button type="button" class="lesson-tab is-active" data-lesson="0" data-i18n="l1Tab">1. Tokens</button>
+          <button type="button" class="lesson-tab" data-lesson="1" data-i18n="l2Tab">2. Atención</button>
+          <button type="button" class="lesson-tab" data-lesson="2" data-i18n="l3Tab">3. Temperatura</button>
+          <button type="button" class="lesson-tab" data-lesson="3" data-i18n="l4Tab">4. Cirugía</button>
+          <button type="button" class="lesson-tab" data-lesson="4" data-i18n="l5Tab">5. Capa a capa</button>
+          <button type="button" class="lesson-tab" data-lesson="5" data-i18n="l6Tab">6. Entrenar</button>
+          <button type="button" id="btn-toggle-lessons" class="btn btn-ghost btn-xs" data-i18n="btnHideLessons">Ocultar guía</button>
+        </div>
+      </div>
+      <div class="lesson-body" id="lesson-body">
+        <div class="lesson-copy">
+          <strong id="lesson-title" data-i18n="l1Title">Las IA no leen palabras enteras, sino piezas (tokens)</strong>
+          <p id="lesson-desc" data-i18n="l1Body">Cada bloque de abajo es una pieza de texto llamada token. Haz clic en cualquiera para ver qué predice el modelo justo después y con qué seguridad.</p>
+        </div>
+        <div class="lesson-actions">
+          <button type="button" id="btn-lesson-try" class="btn btn-accent" data-i18n="l1Action">Generar +1 token en vivo</button>
+          <button type="button" id="btn-lesson-next" class="btn btn-secondary" data-i18n="btnLessonNext">Siguiente →</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Secuencia de entrada compartida y cinta BPE -->
     <section class="prompt-deck" aria-label="Secuencia de entrada y tokens BPE">
       <div class="prompt-top-row">
         <label class="prompt-field">
-          <span class="field-caption" data-i18n="promptLabel">Secuencia de entrada (prompt)</span>
+          <span class="field-caption" data-i18n="promptLabel">Texto de entrada (prompt)</span>
           <textarea id="prompt-input" rows="2" class="mono" spellcheck="false" aria-label="Prompt de entrada"></textarea>
         </label>
 
@@ -90,8 +121,9 @@
             <button type="button" id="btn-generate" class="btn btn-accent" data-i18n="btnGenerate">Generar</button>
             <button type="button" id="btn-gen-one" class="btn btn-secondary" data-i18n="btnGenOne">+1 token</button>
             <button type="button" id="btn-reset-prompt" class="btn btn-ghost" data-i18n="btnResetPrompt">Restablecer</button>
+            <button type="button" id="btn-open-lab" class="btn btn-ghost btn-xs guided-only" data-i18n="btnOpenLab">Abrir Laboratorio completo →</button>
           </div>
-          <div class="sampling-sliders">
+          <div class="sampling-sliders lab-only">
             <label class="slider-field compact">
               <span><span data-i18n="tempLabel">Temperatura</span> <strong id="temp-value" class="mono">0.65</strong></span>
               <input type="range" id="temp-slider" min="0.1" max="1.8" step="0.05" value="0.65">
@@ -106,7 +138,7 @@
 
       <div class="token-ribbon-wrap">
         <div class="token-ribbon-header">
-          <span class="field-caption" data-i18n="ribbonHint">Tokens BPE activos — haz clic en cualquier ficha para fijar la consulta t en todas las pestañas</span>
+          <span class="field-caption" data-i18n="ribbonHint">Cada ficha es un token BPE — haz clic para inspeccionar qué predice después</span>
           <span id="token-pos-readout" class="mono muted-note">t = —</span>
         </div>
         <div id="token-ribbon" class="token-ribbon" role="listbox" aria-label="Tokens BPE de la secuencia"></div>
@@ -115,12 +147,12 @@
 
     <!-- Navegación de las 6 pestañas -->
     <nav class="tab-bar" role="tablist" aria-label="Instrumentos de interpretabilidad">
-      <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-explore" data-tab="explore" aria-selected="true" data-i18n="tabExplore">1. Explorar / Generar</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-xray" data-tab="xray" aria-selected="false" data-i18n="tabXray">2. Rayos X y Cirugía</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-causal" data-tab="causal" aria-selected="false" data-i18n="tabCausal">3. Rastreo Causal</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-lens" data-tab="lens" aria-selected="false" data-i18n="tabLens">4. Logit Lens</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-embed" data-tab="embed" aria-selected="false" data-i18n="tabEmbed">5. Embeddings 2D</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-train" data-tab="train" aria-selected="false" data-i18n="tabTrain">6. Entrenar en Vivo</button>
+      <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-explore" data-tab="explore" aria-selected="true" data-i18n="tabExplore">1. Explorar y Generar</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-xray" data-tab="xray" aria-selected="false" data-i18n="tabXray">2. Cirugía en Vivo</button>
+      <button type="button" class="tab-btn lab-only" role="tab" id="tab-btn-causal" data-tab="causal" aria-selected="false" data-i18n="tabCausal">3. Rastreo Causal</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-lens" data-tab="lens" aria-selected="false" data-i18n="tabLens">4. Capa a Capa (Logit Lens)</button>
+      <button type="button" class="tab-btn lab-only" role="tab" id="tab-btn-embed" data-tab="embed" aria-selected="false" data-i18n="tabEmbed">5. Embeddings 2D</button>
+      <button type="button" class="tab-btn lab-only" role="tab" id="tab-btn-train" data-tab="train" aria-selected="false" data-i18n="tabTrain">6. Entrenar en Vivo</button>
     </nav>
 
     <!-- ==================== PESTAÑA 1: EXPLORAR / GENERAR ==================== -->
@@ -129,8 +161,8 @@
         <article class="instrument">
           <header class="instrument-head">
             <div>
-              <h2 data-i18n="arcsTitle">Arcos de Atención Causal</h2>
-              <p class="instrument-desc" data-i18n="arcsDesc">Flujo de atención α(t, s) desde los tokens pasados s ≤ t hacia la consulta t.</p>
+              <h2 data-i18n="arcsTitle">Arcos de Atención (focos de lectura)</h2>
+              <p class="instrument-desc" data-i18n="arcsDesc">Líneas desde pistas pasadas hacia el token seleccionado. Más grosor = más influencia en la decisión.</p>
             </div>
             <div class="inline-selects">
               <label class="mini-select">
@@ -141,8 +173,11 @@
                 <span class="mono">H</span>
                 <select id="explore-head-select" aria-label="Seleccionar cabeza"></select>
               </label>
+              <button type="button" class="btn-help" data-help="help-arcs" aria-expanded="false" data-i18n="btnExplain">?</button>
             </div>
           </header>
+          <div id="help-arcs" class="edu-drawer" hidden data-i18n="helpArcs"></div>
+          <div id="arc-plain-summary" class="narrator-bar">—</div>
           <div class="subpanel-bar">
             <span id="explore-head-tag" class="mono readout-tag">L1·H1</span>
             <span id="arc-hover-readout" class="mono muted-note">—</span>
@@ -150,15 +185,23 @@
           <div class="svg-stage">
             <svg id="attention-arcs-svg" viewBox="0 0 760 228" preserveAspectRatio="xMidYMid meet"></svg>
           </div>
+          <div class="visual-legend" aria-label="Leyenda de arcos de atención">
+            <span class="leg-item"><i class="leg-dot dot-query"></i><span data-i18n="legQuery">Token consultado</span></span>
+            <span class="leg-item"><i class="leg-line line-strong"></i><span data-i18n="legStrong">Pista más fuerte</span></span>
+            <span class="leg-item"><i class="leg-line line-prob"></i><span data-i18n="legProb">Probabilidad alta</span></span>
+            <span class="leg-item"><i class="leg-dot dot-off"></i><span data-i18n="legOff">Cabeza apagada (0×)</span></span>
+          </div>
         </article>
 
         <article class="instrument">
           <header class="instrument-head">
             <div>
-              <h2 data-i18n="nextDistTitle">Predicción del siguiente token (clic para inyectar)</h2>
+              <h2 data-i18n="nextDistTitle">Predicción del siguiente token (clic para añadir)</h2>
               <p class="instrument-desc" id="explore-entropy-readout">H = — bits</p>
             </div>
+            <button type="button" class="btn-help" data-help="help-next" aria-expanded="false" data-i18n="btnExplain">?</button>
           </header>
+          <div id="help-next" class="edu-drawer" hidden data-i18n="helpNext"></div>
           <div id="surgery-delta-banner" class="surgery-delta hidden"></div>
           <div id="next-token-bars" class="prob-bars"></div>
         </article>
@@ -167,11 +210,15 @@
       <article class="instrument">
         <header class="instrument-head">
           <div>
-            <h2 data-i18n="beamTitle">Árbol Beam Search (3 pasos)</h2>
-            <p class="instrument-desc" data-i18n="beamDesc">Ramas más probables a 3 tokens de horizonte (3 → 2 → 2) con probabilidad condicionada y acumulada.</p>
+            <h2 data-i18n="beamTitle">Árbol de futuros posibles (3 pasos)</h2>
+            <p class="instrument-desc" data-i18n="beamDesc">Las 3 continuaciones más probables a 3 tokens de distancia (3 → 2 → 2). Haz clic en una rama para agregarla.</p>
           </div>
-          <span id="beam-hover-readout" class="mono muted-note">Clic en una rama para aplicarla al prompt</span>
+          <div class="inline-selects">
+            <span id="beam-hover-readout" class="mono muted-note">Clic en una rama para aplicarla al prompt</span>
+            <button type="button" class="btn-help" data-help="help-beam" aria-expanded="false" data-i18n="btnExplain">?</button>
+          </div>
         </header>
+        <div id="help-beam" class="edu-drawer" hidden data-i18n="helpBeam"></div>
         <div class="svg-stage">
           <svg id="beam-tree-svg" viewBox="0 0 980 310" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
@@ -180,17 +227,44 @@
 
     <!-- ==================== PESTAÑA 2: RAYOS X Y CIRUGÍA ==================== -->
     <section class="tab-panel" id="panel-xray" role="tabpanel" aria-labelledby="tab-btn-xray">
+      <article id="parallel-card" class="instrument">
+        <header class="instrument-head">
+          <div>
+            <h2 data-i18n="parallelTitle">Generación Paralela: Original vs. Cirugía</h2>
+            <p class="instrument-desc" data-i18n="parallelDesc">Misma semilla aleatoria para mostrar el instante exacto en que cambia la respuesta al intervenir una cabeza.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btn-run-parallel" class="btn btn-secondary" data-i18n="btnRunParallel">Regenerar contraste</button>
+            <button type="button" class="btn-help" data-help="help-parallel" aria-expanded="false" data-i18n="btnExplain">?</button>
+          </div>
+        </header>
+        <div id="help-parallel" class="edu-drawer" hidden data-i18n="helpParallel"></div>
+        <div class="parallel-grid">
+          <div class="parallel-box">
+            <span class="field-caption" data-i18n="parallelOrig">Modelo intacto</span>
+            <div id="parallel-orig" class="parallel-tokens mono"></div>
+          </div>
+          <div class="parallel-box">
+            <span class="field-caption" data-i18n="parallelEdit">Con cirugía activa</span>
+            <div id="parallel-edit" class="parallel-tokens mono"></div>
+          </div>
+        </div>
+        <p id="parallel-diff-note" class="mono muted-note" style="margin: 10px 0 0;"></p>
+      </article>
+
       <article class="instrument">
         <header class="instrument-head">
           <div>
-            <h2 data-i18n="xrayTitle">Atlas de Cabezas, Capas y Neuronas MLP</h2>
-            <p class="instrument-desc" data-i18n="xrayDesc">Haz clic en cualquier cabeza, bloque Attn/MLP o neurona GELU para silenciarla (0×) o amplificarla (2×).</p>
+            <h2 data-i18n="xrayTitle">Atlas de Cabezas, Capas y Neuronas</h2>
+            <p class="instrument-desc" data-i18n="xrayDesc">Haz clic en cualquier cabeza (L·H), bloque Attn/MLP o neurona para apagarla (0×) o amplificarla (2×) en vivo.</p>
           </div>
           <div class="btn-group">
             <button type="button" id="btn-scan-kl" class="btn btn-accent" data-i18n="btnScanKl">Escanear impacto ΔKL</button>
             <button type="button" id="btn-reset-surgery" class="btn btn-warn hidden" data-i18n="btnResetSurgery">Restaurar cirugía</button>
+            <button type="button" class="btn-help" data-help="help-xray" aria-expanded="false" data-i18n="btnExplain">?</button>
           </div>
         </header>
+        <div id="help-xray" class="edu-drawer" hidden data-i18n="helpXray"></div>
 
         <div class="xray-layout">
           <div>
@@ -213,40 +287,17 @@
         </div>
       </article>
 
-      <div class="grid-two">
-        <article class="instrument">
-          <header class="instrument-head">
-            <div>
-              <h2 data-i18n="scannerTitle">Escáner causal ΔKL (ablación uno a uno)</h2>
-              <p class="instrument-desc">Divergencia en bits al silenciar cada cabeza individual. Haz clic en una barra para silenciarla.</p>
-            </div>
-          </header>
-          <div id="kl-scanner-bars" class="scanner-bars"></div>
-        </article>
-
-        <article class="instrument">
-          <header class="instrument-head">
-            <div>
-              <h2 data-i18n="parallelTitle">Generación Paralela: Original vs. Cirugía</h2>
-              <p class="instrument-desc" data-i18n="parallelDesc">Misma semilla PRNG para revelar el punto exacto donde diverge el texto.</p>
-            </div>
-            <button type="button" id="btn-run-parallel" class="btn btn-secondary" data-i18n="btnRunParallel">Regenerar contraste</button>
-          </header>
-          <div class="parallel-grid">
-            <div class="parallel-box">
-              <span class="field-caption" data-i18n="parallelOrig">Modelo intacto</span>
-              <div id="parallel-orig" class="parallel-tokens mono"></div>
-            </div>
-            <div class="parallel-box">
-              <span class="field-caption" data-i18n="parallelEdit">Con cirugía activa</span>
-              <div id="parallel-edit" class="parallel-tokens mono"></div>
-            </div>
+      <article class="instrument">
+        <header class="instrument-head">
+          <div>
+            <h2 data-i18n="scannerTitle">Escáner causal ΔKL (ablación uno a uno)</h2>
+            <p class="instrument-desc">Divergencia en bits al silenciar cada cabeza individual. Haz clic en una barra para silenciarla.</p>
           </div>
-          <p id="parallel-diff-note" class="mono muted-note" style="margin: 10px 0 0;"></p>
-        </article>
-      </div>
+        </header>
+        <div id="kl-scanner-bars" class="scanner-bars"></div>
+      </article>
 
-      <div class="grid-two">
+      <div class="grid-two lab-only">
         <article class="instrument">
           <header class="instrument-head">
             <div>
@@ -277,13 +328,15 @@
         <header class="instrument-head">
           <div>
             <h2 data-i18n="causalTitle">Rastreo Causal (Activation Patching)</h2>
-            <p class="instrument-desc" data-i18n="causalDesc">Compara una secuencia limpia contra una corrupta y restaura activaciones limpias en cada (Etapa, Posición) y cabeza.</p>
+            <p class="instrument-desc" data-i18n="causalDesc">Compara una secuencia limpia contra una corrupta y restaura activaciones limpias en cada (Etapa, Posición) y cada cabeza para descubrir dónde fluye la información.</p>
           </div>
           <div class="btn-group">
             <button type="button" id="btn-load-causal-preset" class="btn btn-secondary" data-i18n="btnLoadCausalPreset">Cargar par del preset</button>
             <button type="button" id="btn-run-causal" class="btn btn-accent" data-i18n="btnRunCausal">Ejecutar Rastreo Causal</button>
+            <button type="button" class="btn-help" data-help="help-causal" aria-expanded="false" data-i18n="btnExplain">?</button>
           </div>
         </header>
+        <div id="help-causal" class="edu-drawer" hidden data-i18n="helpCausal"></div>
 
         <div class="causal-form">
           <label class="field-stack">
@@ -334,19 +387,23 @@
         <article class="instrument">
           <header class="instrument-head">
             <div>
-              <h2 data-i18n="lensTitle">Logit Lens — Cristalización por Capa</h2>
-              <p class="instrument-desc" data-i18n="lensDesc">Proyecta el flujo residual en cada etapa a través de LN_f · W_lm.</p>
+              <h2 data-i18n="lensTitle">Logit Lens — Cómo se forma la respuesta por capa</h2>
+              <p class="instrument-desc" data-i18n="lensDesc">Proyecta el estado interno en cada capa para mostrar qué token elegiría el modelo si terminara ahí.</p>
             </div>
-            <span id="lens-pos-label" class="mono readout-tag">t = —</span>
+            <div class="inline-selects">
+              <span id="lens-pos-label" class="mono readout-tag">t = —</span>
+              <button type="button" class="btn-help" data-help="help-lens" aria-expanded="false" data-i18n="btnExplain">?</button>
+            </div>
           </header>
+          <div id="help-lens" class="edu-drawer" hidden data-i18n="helpLens"></div>
           <div id="logit-lens-stages" class="lens-stages"></div>
         </article>
 
         <article class="instrument">
           <header class="instrument-head">
             <div>
-              <h2 data-i18n="entropyTitle">Curva de Entropía de Shannon H(p) entre capas</h2>
-              <p class="instrument-desc" data-i18n="entropyDesc">Mide en bits cómo se reduce la incertidumbre desde los embeddings hasta la capa final.</p>
+              <h2 data-i18n="entropyTitle">Curva de duda / entropía H(p) entre capas</h2>
+              <p class="instrument-desc" data-i18n="entropyDesc">Mide en bits cómo disminuye la incertidumbre desde la entrada hasta la salida final.</p>
             </div>
           </header>
           <div class="canvas-frame">
@@ -366,10 +423,14 @@
         <header class="instrument-head">
           <div>
             <h2 data-i18n="pcaTitle">Geometría de Embeddings W_te (PCA 2D Exacta)</h2>
-            <p class="instrument-desc" data-i18n="pcaDesc">Diagonalización exacta de Jacobi sobre la covarianza de W_te.</p>
+            <p class="instrument-desc" data-i18n="pcaDesc">Diagonalización exacta de Jacobi sobre la covarianza de W_te. Pasa el cursor sobre un token para ver sus vecinos más cercanos por similitud coseno en R^d.</p>
           </div>
-          <span id="pca-variance-readout" class="mono readout-tag">PC1 + PC2 = —</span>
+          <div class="inline-selects">
+            <span id="pca-variance-readout" class="mono readout-tag">PC1 + PC2 = —</span>
+            <button type="button" class="btn-help" data-help="help-pca" aria-expanded="false" data-i18n="btnExplain">?</button>
+          </div>
         </header>
+        <div id="help-pca" class="edu-drawer" hidden data-i18n="helpPca"></div>
 
         <div class="grid-two-wide">
           <div class="canvas-frame">
@@ -394,9 +455,11 @@
         <header class="instrument-head">
           <div>
             <h2 data-i18n="trainTitle">Entrenamiento en Vivo en el Navegador (AdamW)</h2>
-            <p class="instrument-desc" data-i18n="trainDesc">Continúa entrenando el modelo actual o entrena desde cero con tu propio texto.</p>
+            <p class="instrument-desc" data-i18n="trainDesc">Continúa entrenando el modelo actual o entrena desde cero con tu propio texto (párrafos separados por línea en blanco) y observa cristalizar las cabezas.</p>
           </div>
+          <button type="button" class="btn-help" data-help="help-train" aria-expanded="false" data-i18n="btnExplain">?</button>
         </header>
+        <div id="help-train" class="edu-drawer" hidden data-i18n="helpTrain"></div>
 
         <div class="train-toolbar">
           <div class="btn-group">
@@ -452,8 +515,19 @@
     </section>
 
     <footer class="site-footer">
-      <span data-i18n="footerNote">Micro-GPT · Caja de Cristal — GPT Pre-Norm BPE puro en JS + referencia CLI en Python 1:1</span>
-      <a href="https://github.com/Andres-DLT/micro-gpt-cristal" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Repositorio en GitHub</a>
+      <div class="footer-top">
+        <span data-i18n="footerNote">Micro-GPT · Caja de Cristal — GPT Pre-Norm BPE puro en JS + referencia CLI en Python 1:1</span>
+        <a href="https://github.com/Andres-DLT/micro-gpt-cristal" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Repositorio en GitHub</a>
+      </div>
+      <nav class="portfolio-strip" aria-label="Portfolio demos">
+        <span class="pf-label" data-i18n="pfSeries">Explora la serie:</span>
+        <a href="https://andres-dlt.github.io/micro-gpt-cristal/" class="is-current" aria-current="page">Micro-GPT</a>
+        <a href="https://andres-dlt.github.io/repo-metropolis/">Repo Metropolis</a>
+        <a href="https://andres-dlt.github.io/radiance-sand/">Radiance Sand</a>
+        <a href="https://andres-dlt.github.io/vector-atlas-3d/">Vector Atlas</a>
+        <a href="https://andres-dlt.github.io/raft-chaos-lab/">Raft</a>
+        <a href="https://andres-dlt.github.io/criaturas-evolutivas/">Criaturas</a>
+      </nav>
     </footer>
   </div>
 
