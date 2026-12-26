@@ -23,7 +23,13 @@ import {
   compareParallelGeneration,
   computeExactPCA2D,
 } from '../src/interpretability.js';
-import { I18N } from '../src/i18n.js';
+import { I18N, createTranslator } from '../src/i18n.js';
+import {
+  PRESET_QUICK_PROMPTS,
+  getSupportedChars,
+  formatAllowedChars,
+  normalizePromptForTokenizer,
+} from '../src/prompt-utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -289,3 +295,213 @@ test('7. Paridad numérica 1:1 Python ↔ JS (maxLogitDiff < 1e-4) sobre los 3 p
     );
   }
 });
+
+test('8. Paridad i18n 100% ES/EN: claves, placeholders, data-i18n-aria y cero texto español residual en JS/HTML', async () => {
+  const html = await fs.readFile(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = await fs.readFile(path.join(ROOT, 'src/app.js'), 'utf8');
+  const visualsJs = await fs.readFile(path.join(ROOT, 'src/visuals.js'), 'utf8');
+
+  // 1) Mismas claves, valores no vacíos y mismos {placeholders} entre ES y EN
+  const esKeys = Object.keys(I18N.es).sort();
+  const enKeys = Object.keys(I18N.en).sort();
+  assert.deepEqual(esKeys, enKeys);
+
+  const extractPlaceholders = (s) => Array.from(s.matchAll(/\{([a-zA-Z0-9_]+)\}/g), (m) => m[1]).sort();
+  for (const key of esKeys) {
+    assert.ok(typeof I18N.es[key] === 'string' && I18N.es[key].trim().length > 0, `ES vacío en ${key}`);
+    assert.ok(typeof I18N.en[key] === 'string' && I18N.en[key].trim().length > 0, `EN vacío en ${key}`);
+    assert.deepEqual(
+      extractPlaceholders(I18N.es[key]),
+      extractPlaceholders(I18N.en[key]),
+      `Placeholders difieren en clave i18n "${key}"`
+    );
+  }
+
+  // 2) Interpolación del traductor en EN
+  const trEn = createTranslator('en');
+  assert.equal(trEn.t('statusHeadMuted', { l: 2, h: 3, kl: '1.40' }), 'Muted head L2·H3 (ΔKL 1.40b)');
+  assert.equal(trEn.t('stageLayerAttn', { l: 1 }), 'Layer 1 · Attention');
+  assert.equal(trEn.t('noActiveSurgery'), 'No active surgery');
+
+  // 3) Todos los data-i18n y data-i18n-aria en index.html existen en ES y EN
+  for (const [, key] of html.matchAll(/data-i18n(?:-aria)?="([^"]+)"/g)) {
+    assert.ok(key in I18N.es, `Clave faltante en ES: ${key}`);
+    assert.ok(key in I18N.en, `Clave faltante en EN: ${key}`);
+  }
+
+  // 4) Todas las llamadas literales this.i18n.t('...') y _setStatus('...') en src/app.js existen en ES y EN
+  for (const [, key] of appJs.matchAll(/this\.i18n\.t\(\s*'([^']+)'/g)) {
+    assert.ok(key in I18N.es, `Clave t('${key}') faltante en ES`);
+    assert.ok(key in I18N.en, `Clave t('${key}') faltante en EN`);
+  }
+  for (const [, key] of appJs.matchAll(/this\._setStatus\(\s*'([^']+)'/g)) {
+    assert.ok(key in I18N.es, `Clave _setStatus('${key}') faltante en ES`);
+    assert.ok(key in I18N.en, `Clave _setStatus('${key}') faltante en EN`);
+  }
+
+  // 5) Regresión: cero cadenas españolas hardcodeadas en el código de renderizado dinámico
+  const forbiddenInApp = [
+    'Sin cirugía activa',
+    'Cirugía activa:',
+    'Capa ${',
+    'Neurona #',
+    'similitud coseno en',
+    'Silencia una cabeza',
+    'Primera divergencia',
+    'recuperación ',
+    'Pausado · paso',
+    'Ráfaga +',
+    'secuencias · V=',
+    'Clic para silenciar',
+  ];
+  for (const phrase of forbiddenInApp) {
+    assert.ok(!appJs.includes(phrase), `Cadena española hardcodeada detectada en src/app.js: "${phrase}"`);
+  }
+  assert.ok(!visualsJs.includes('`Rama:'), 'src/visuals.js no debe hardcodear "Rama:" sin idioma');
+
+  // 6) Subetiquetas estáticas críticas de X-Ray, Causal, Logit Lens, PCA y Train deben llevar data-i18n en index.html
+  const mustBeTranslatedInHtml = [
+    'xrayLayersHeads',
+    'noActiveSurgery',
+    'causalMatrixSub',
+    'heatmapUpperMask',
+    'scannerDesc',
+    'causalHoverDefault',
+    'causalHeadsSub',
+    'residualNormTitle',
+    'pcaNeighborsTitle',
+    'crystSub',
+    'customCorpusHint',
+    'beamHoverDefault',
+    'pfHome',
+  ];
+  for (const k of mustBeTranslatedInHtml) {
+    assert.ok(html.includes(`data-i18n="${k}"`), `Falta data-i18n="${k}" en index.html`);
+  }
+});
+
+test('9. Prompt personalizado ("Prueba tu propio texto"): normalización y validación de vocabulario en los 3 presets', async () => {
+  const bundle = JSON.parse(await fs.readFile(path.join(ROOT, 'data/presets.json'), 'utf8'));
+
+  for (const presetId of ['codigo-js', 'prosa-es', 'codigo-py']) {
+    const preset = bundle.presets[presetId];
+    const tok = BPETokenizer.fromJSON(preset.tokenizer);
+    const model = MicroGPT.fromJSON(preset.model);
+
+    // 1) Prompt por defecto y ejemplos rápidos pasan sin caracteres no soportados ni cambios
+    const defRes = normalizePromptForTokenizer(preset.defaultPrompt, tok);
+    assert.equal(defRes.normalized, preset.defaultPrompt);
+    assert.equal(defRes.hasUnsupported, false);
+    assert.equal(defRes.hasNormalizations, false);
+    assert.deepEqual(
+      tok.encode(defRes.normalized, { addBos: true }),
+      tok.encode(preset.defaultPrompt, { addBos: true })
+    );
+
+    const quickList = PRESET_QUICK_PROMPTS[presetId];
+    assert.ok(Array.isArray(quickList) && quickList.length >= 3, `Faltan ejemplos rápidos para ${presetId}`);
+    for (const ex of quickList) {
+      const r = normalizePromptForTokenizer(ex.text, tok);
+      assert.equal(r.hasUnsupported, false, `Ejemplo rápido de ${presetId} tiene chars fuera de vocab: ${r.unsupportedChars}`);
+    }
+
+    assert.ok(getSupportedChars(tok).length >= 25);
+    assert.ok(formatAllowedChars(tok).length > 10);
+
+    // 2) Mayúsculas y tildes se normalizan suavemente; emojis/símbolos desconocidos se reportan sin fallar
+    const mixed = preset.defaultPrompt.toUpperCase() + ' ¡🚀!';
+    const mixedRes = normalizePromptForTokenizer(mixed, tok);
+    assert.equal(mixedRes.hasNormalizations, true, `Debería normalizar mayúsculas en ${presetId}`);
+    assert.equal(mixedRes.hasUnsupported, true, `Debería señalar caracteres no soportados en ${presetId}`);
+    assert.ok(mixedRes.unsupportedChars.includes('🚀'));
+
+    const ids = tok.encode(mixedRes.normalized, { addBos: true });
+    const trace = model.forward(ids);
+    const V = model.config.vocabSize;
+    const lastLogits = trace.logits.subarray((trace.T - 1) * V, trace.T * V);
+    const probs = softmax(lastLogits, 0.65, 8);
+    const sumP = probs.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(sumP - 1) < 1e-9, `Probabilidades válidas tras normalización en ${presetId}`);
+
+    // 3) Entrada 100% fuera de vocabulario nunca rompe el pase directo (<BOS> seguro)
+    const emptyRes = normalizePromptForTokenizer('🚀🔥!!!', tok);
+    assert.equal(emptyRes.normalized, '');
+    assert.equal(emptyRes.hasUnsupported, true);
+    const safeIds = tok.encode(emptyRes.normalized, { addBos: true });
+    assert.deepEqual(safeIds, [tok.bosId]);
+    const safeTrace = model.forward(safeIds);
+    assert.equal(safeTrace.T, 1);
+  }
+});
+
+test('10. Auditoría DOM/CSS: responsividad (<=768px y <=480px), accesibilidad, OG/Twitter + og.png 1200x630, portafolio, quiz, tour y URL compartible', async () => {
+  const html = await fs.readFile(path.join(ROOT, 'index.html'), 'utf8');
+  const css = await fs.readFile(path.join(ROOT, 'css/styles.css'), 'utf8');
+  const appJs = await fs.readFile(path.join(ROOT, 'src/app.js'), 'utf8');
+
+  // 1) Open Graph y Twitter meta tags + PNG real 1200x630
+  const ogUrl = 'https://andres-dlt.github.io/micro-gpt-cristal/assets/og.png';
+  assert.ok(html.includes(`property="og:image" content="${ogUrl}"`), 'Falta og:image apuntando a assets/og.png');
+  assert.ok(html.includes(`name="twitter:image" content="${ogUrl}"`), 'Falta twitter:image apuntando a assets/og.png');
+  assert.ok(html.includes('name="twitter:card" content="summary_large_image"'), 'Falta twitter:card');
+  assert.ok(html.includes('property="og:url" content="https://andres-dlt.github.io/micro-gpt-cristal/"'));
+
+  const pngBuf = await fs.readFile(path.join(ROOT, 'assets/og.png'));
+  assert.equal(pngBuf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'assets/og.png debe ser un PNG válido');
+  const pngW = pngBuf.readUInt32BE(16);
+  const pngH = pngBuf.readUInt32BE(20);
+  assert.equal(pngW, 1200, `og.png ancho esperado 1200, actual ${pngW}`);
+  assert.equal(pngH, 630, `og.png alto esperado 630, actual ${pngH}`);
+
+  // 2) Enlace al inicio del portafolio + los 6 demos en .portfolio-strip
+  const stripMatch = html.match(/<nav class="portfolio-strip"[\s\S]*?<\/nav>/);
+  assert.ok(stripMatch, 'Falta .portfolio-strip en footer');
+  const stripHtml = stripMatch[0];
+  assert.ok(stripHtml.includes('href="https://andres-dlt.github.io/"'), 'Falta enlace al inicio del portafolio');
+  assert.ok(stripHtml.includes('data-i18n="pfHome"'), 'El enlace del portafolio debe estar traducido ES/EN');
+  const demoUrls = [
+    'https://andres-dlt.github.io/micro-gpt-cristal/',
+    'https://andres-dlt.github.io/repo-metropolis/',
+    'https://andres-dlt.github.io/radiance-sand/',
+    'https://andres-dlt.github.io/vector-atlas-3d/',
+    'https://andres-dlt.github.io/raft-chaos-lab/',
+    'https://andres-dlt.github.io/criaturas-evolutivas/',
+  ];
+  for (const u of demoUrls) {
+    assert.ok(stripHtml.includes(`href="${u}"`), `Falta enlace de demo ${u} en .portfolio-strip`);
+  }
+
+  // 3) Tour de bienvenida de 3 pasos (localStorage micro_gpt_tour_v1 + Escape)
+  assert.ok(html.includes('id="tour-overlay"'), 'Falta #tour-overlay');
+  assert.ok(html.includes('role="dialog"') && html.includes('aria-modal="true"'), 'El tour debe ser un diálogo accesible');
+  assert.ok(appJs.includes("'micro_gpt_tour_v1'"), 'Falta clave localStorage micro_gpt_tour_v1');
+  assert.ok(appJs.includes("ev.key === 'Escape'"), 'El tour debe cerrarse con Escape');
+
+  // 4) Cuestionario relámpago de 3 preguntas
+  assert.ok(html.includes('id="quiz-section"'), 'Falta #quiz-section');
+  assert.ok(html.includes('id="btn-quiz-reset"'), 'Falta botón de reinicio del cuestionario');
+  assert.ok(I18N.es.quizQ1 && I18N.es.quizQ2 && I18N.es.quizQ3);
+  assert.ok(I18N.en.quizQ1 && I18N.en.quizQ2 && I18N.en.quizQ3);
+
+  // 5) URL compartible (visible en Guiado y Lab + history.replaceState)
+  const shareBtnMatch = html.match(/<button[^>]*id="btn-share"[^>]*>/);
+  assert.ok(shareBtnMatch, 'Falta #btn-share');
+  assert.ok(!shareBtnMatch[0].includes('lab-only'), '#btn-share debe ser visible en modo Guiado y Laboratorio');
+  assert.ok(appJs.includes('window.history.replaceState'), 'Debe sincronizar estado vía history.replaceState');
+  for (const param of ["'view'", "'lang'", "'lesson'", "'tab'", "'prompt'"]) {
+    assert.ok(appJs.includes(`params.set(${param}`), `URL compartible debe incluir parámetro ${param}`);
+  }
+
+  // 6) CSS accesible y responsivo (<= 768px, <= 480px, :focus-visible, prefers-reduced-motion)
+  assert.ok(css.includes(':focus-visible'), 'CSS debe incluir anillos :focus-visible');
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'CSS debe respetar prefers-reduced-motion');
+  assert.ok(css.includes('@media (max-width: 768px)'), 'CSS debe incluir breakpoint <= 768px');
+  assert.ok(css.includes('@media (max-width: 480px)'), 'CSS debe incluir breakpoint <= 480px');
+  assert.ok(css.includes('overflow-x: clip'), 'CSS debe prevenir desbordamiento horizontal');
+
+  // Verificar que el override móvil de body[data-view="guided"] .telemetry-strip está DESPUÉS de la regla desktop
+  const guidedDeskIdx = css.indexOf("body[data-view='guided'] .telemetry-strip { grid-template-columns: repeat(4");
+  const mobile768Idx = css.indexOf('@media (max-width: 768px)');
+  assert.ok(guidedDeskIdx > 0 && mobile768Idx > guidedDeskIdx, 'Los breakpoints móviles deben ir después de la regla guided desktop');
+});
+

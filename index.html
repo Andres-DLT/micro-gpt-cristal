@@ -5,9 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Micro-GPT · Caja de Cristal — Transformer BPE e Interpretabilidad</title>
   <meta name="description" content="Micro-Transformer GPT Pre-Norm con BPE construido desde cero en JavaScript puro y paridad 1:1 en Python: atención causal, Árbol Beam de 3 pasos, cirugía ΔKL, Rastreo Causal (Activation Patching), Logit Lens, PCA 2D exacta y entrenamiento en vivo.">
+  <link rel="canonical" href="https://andres-dlt.github.io/micro-gpt-cristal/">
   <meta property="og:title" content="Micro-GPT · Caja de Cristal">
-  <meta property="og:description" content="Laboratorio visual educativo de interpretabilidad mecanicista para un Transformer GPT real con BPE entrenado desde cero.">
+  <meta property="og:description" content="Laboratorio visual educativo de interpretabilidad mecanicista para un Transformer GPT real con BPE entrenado desde cero y paridad 1:1 JS ↔ Python.">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://andres-dlt.github.io/micro-gpt-cristal/">
+  <meta property="og:image" content="https://andres-dlt.github.io/micro-gpt-cristal/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Micro-GPT · Caja de Cristal — Arcos de atención causal, cirugía ΔKL y predicción del siguiente token">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Micro-GPT · Caja de Cristal">
+  <meta name="twitter:description" content="Abre un Transformer GPT real con BPE en tu navegador: arcos de atención causal, cirugía ΔKL, Rastreo Causal y Logit Lens.">
+  <meta name="twitter:image" content="https://andres-dlt.github.io/micro-gpt-cristal/assets/og.png">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -29,26 +39,27 @@
       </div>
 
       <div class="masthead-controls">
-        <div class="view-toggle" role="group" aria-label="Nivel de interfaz">
+        <div class="view-toggle" role="group" aria-label="Nivel de interfaz" data-i18n-aria="ariaViewGroup">
           <button type="button" id="btn-view-guided" class="seg-btn is-active" data-view-target="guided" data-i18n="viewGuided">Guiado</button>
           <button type="button" id="btn-view-lab" class="seg-btn" data-view-target="lab" data-i18n="viewLab">Laboratorio</button>
         </div>
 
         <label class="field-compact">
           <span data-i18n="presetLabel">Modelo</span>
-          <select id="preset-select" aria-label="Seleccionar checkpoint preentrenado">
+          <select id="preset-select" aria-label="Seleccionar checkpoint preentrenado" data-i18n-aria="ariaPresetSelect">
             <option value="codigo-js">Micro-Coder JS</option>
-            <option value="prosa-es">Prosa y Tercetos ES</option>
+            <option value="prosa-es" id="opt-preset-prosa" data-i18n="presetProsaEs">Prosa y Tercetos ES</option>
             <option value="codigo-py">Micro-Python</option>
           </select>
         </label>
 
         <div class="utility-bar">
-          <button type="button" id="btn-lang" class="btn btn-ghost mono" title="Cambiar idioma ES / EN">ES / en</button>
+          <button type="button" id="btn-tour" class="btn btn-ghost" data-i18n="btnTour">Recorrido</button>
+          <button type="button" id="btn-lang" class="btn btn-ghost mono" title="Cambiar idioma ES / EN" aria-label="Cambiar idioma ES / EN" data-i18n-aria="ariaLangToggle">ES / en</button>
           <button type="button" id="btn-theme" class="btn btn-ghost" data-i18n="themeDark">Oscuro</button>
-          <button type="button" id="btn-share" class="btn btn-ghost lab-only" data-i18n="shareBtn">Compartir enlace</button>
+          <button type="button" id="btn-share" class="btn btn-ghost" data-i18n="shareBtn">Copiar enlace</button>
           <button type="button" id="btn-export" class="btn btn-ghost lab-only" data-i18n="exportBtn">Exportar .json</button>
-          <label class="btn btn-ghost file-btn lab-only">
+          <label class="btn btn-ghost file-btn lab-only" tabindex="0">
             <span data-i18n="importBtn">Importar .json</span>
             <input type="file" id="input-import" accept="application/json,.json" hidden>
           </label>
@@ -57,7 +68,7 @@
     </header>
 
     <!-- Barra de telemetría -->
-    <section class="telemetry-strip" aria-label="Métricas del modelo">
+    <section class="telemetry-strip" aria-label="Métricas del modelo" data-i18n-aria="ariaTelemetry">
       <div class="metric lab-only">
         <span class="metric-label" data-i18n="mStep">Paso</span>
         <strong id="metric-step" class="metric-value mono">0</strong>
@@ -65,7 +76,7 @@
       <div class="metric">
         <span class="metric-label" data-i18n="mLoss">Error de aprendizaje (Loss)</span>
         <strong id="metric-loss" class="metric-value mono">—</strong>
-        <span id="metric-baseline" class="metric-sub mono lab-only">azar ln(V) = —</span>
+        <span id="metric-baseline" class="metric-sub mono lab-only">—</span>
       </div>
       <div class="metric">
         <span class="metric-label" data-i18n="mPpl">Duda (Perplejidad)</span>
@@ -78,12 +89,12 @@
       </div>
       <div class="metric metric-status">
         <span class="metric-label" data-i18n="mStatus">Estado</span>
-        <strong id="metric-status" class="metric-value">Cargando presets…</strong>
+        <strong id="metric-status" class="metric-value" data-i18n="statusLoading">Cargando presets…</strong>
       </div>
     </section>
 
     <!-- RECORRIDO EDUCATIVO VISUAL (6 EXPERIMENTOS EN 1 CLIC) -->
-    <section id="lesson-strip" class="lesson-card" aria-label="Recorrido interactivo">
+    <section id="lesson-strip" class="lesson-card" aria-label="Recorrido interactivo" data-i18n-aria="ariaLessons">
       <div class="lesson-top">
         <span class="lesson-kicker" data-i18n="lessonsHeader">Aprende viendo y tocando (6 experimentos rápidos)</span>
         <div class="lesson-tabs" role="tablist">
@@ -108,12 +119,33 @@
       </div>
     </section>
 
-    <!-- Secuencia de entrada compartida y cinta BPE -->
-    <section class="prompt-deck" aria-label="Secuencia de entrada y tokens BPE">
+    <!-- CUESTIONARIO RELÁMPAGO (3 PREGUNTAS) -->
+    <section id="quiz-section" class="quiz-card" aria-labelledby="quiz-heading">
+      <div class="quiz-header">
+        <div class="quiz-header-copy">
+          <span id="quiz-heading" class="quiz-kicker" data-i18n="quizKicker">Cuestionario relámpago</span>
+          <span class="quiz-summary" data-i18n="quizSummaryPrompt">3 preguntas rápidas sobre atención, cirugía de cabezas y predicción del siguiente token</span>
+        </div>
+        <div class="quiz-header-actions">
+          <span id="quiz-score-badge" class="readout-tag mono">0 / 3</span>
+          <button type="button" id="btn-toggle-quiz" class="btn btn-secondary btn-xs" aria-expanded="false" aria-controls="quiz-body" data-i18n="quizToggleOpen">Abrir cuestionario</button>
+        </div>
+      </div>
+      <div id="quiz-body" class="quiz-body" hidden>
+        <div id="quiz-grid" class="quiz-grid"></div>
+        <div class="quiz-footer">
+          <p id="quiz-result-banner" class="quiz-result hidden" aria-live="polite"></p>
+          <button type="button" id="btn-quiz-reset" class="btn btn-ghost btn-xs" data-i18n="quizResetBtn">Reiniciar cuestionario</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Secuencia de entrada compartida ("Prueba tu propio texto") y cinta BPE -->
+    <section class="prompt-deck" aria-label="Prueba tu propio texto y tokens BPE" data-i18n-aria="ariaPromptDeck">
       <div class="prompt-top-row">
         <label class="prompt-field">
-          <span class="field-caption" data-i18n="promptLabel">Texto de entrada (prompt)</span>
-          <textarea id="prompt-input" rows="2" class="mono" spellcheck="false" aria-label="Prompt de entrada"></textarea>
+          <span class="field-caption" data-i18n="promptLabel">Prueba tu propio texto (pase en vivo)</span>
+          <textarea id="prompt-input" rows="2" class="mono" spellcheck="false" aria-label="Escribe tu propio texto para el pase en vivo" data-i18n-aria="ariaPromptInput"></textarea>
         </label>
 
         <div class="prompt-side-controls">
@@ -136,17 +168,28 @@
         </div>
       </div>
 
+      <div class="prompt-assist-row">
+        <div class="prompt-examples-wrap">
+          <span class="muted-note" data-i18n="quickExamplesLabel">Ejemplos rápidos:</span>
+          <div id="prompt-examples" class="prompt-examples"></div>
+        </div>
+        <button type="button" id="btn-toggle-alphabet" class="btn btn-ghost btn-xs mono" aria-expanded="false" aria-controls="prompt-allowed-chars">—</button>
+      </div>
+
+      <div id="prompt-vocab-feedback" class="vocab-feedback" aria-live="polite"></div>
+      <div id="prompt-allowed-chars" class="allowed-chars-drawer mono" hidden></div>
+
       <div class="token-ribbon-wrap">
         <div class="token-ribbon-header">
           <span class="field-caption" data-i18n="ribbonHint">Cada ficha es un token BPE — haz clic para inspeccionar qué predice después</span>
           <span id="token-pos-readout" class="mono muted-note">t = —</span>
         </div>
-        <div id="token-ribbon" class="token-ribbon" role="listbox" aria-label="Tokens BPE de la secuencia"></div>
+        <div id="token-ribbon" class="token-ribbon" role="listbox" aria-label="Tokens BPE de la secuencia" data-i18n-aria="ariaTokenRibbon"></div>
       </div>
     </section>
 
     <!-- Navegación de las 6 pestañas -->
-    <nav class="tab-bar" role="tablist" aria-label="Instrumentos de interpretabilidad">
+    <nav class="tab-bar" role="tablist" aria-label="Instrumentos de interpretabilidad" data-i18n-aria="ariaTabBar">
       <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-explore" data-tab="explore" aria-selected="true" data-i18n="tabExplore">1. Explorar y Generar</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-xray" data-tab="xray" aria-selected="false" data-i18n="tabXray">2. Cirugía en Vivo</button>
       <button type="button" class="tab-btn lab-only" role="tab" id="tab-btn-causal" data-tab="causal" aria-selected="false" data-i18n="tabCausal">3. Rastreo Causal</button>
@@ -167,11 +210,11 @@
             <div class="inline-selects">
               <label class="mini-select">
                 <span class="mono">L</span>
-                <select id="explore-layer-select" aria-label="Seleccionar capa"></select>
+                <select id="explore-layer-select" aria-label="Seleccionar capa" data-i18n-aria="ariaLayerSelect"></select>
               </label>
               <label class="mini-select">
                 <span class="mono">H</span>
-                <select id="explore-head-select" aria-label="Seleccionar cabeza"></select>
+                <select id="explore-head-select" aria-label="Seleccionar cabeza" data-i18n-aria="ariaHeadSelect"></select>
               </label>
               <button type="button" class="btn-help" data-help="help-arcs" aria-expanded="false" data-i18n="btnExplain">?</button>
             </div>
@@ -185,7 +228,7 @@
           <div class="svg-stage">
             <svg id="attention-arcs-svg" viewBox="0 0 760 228" preserveAspectRatio="xMidYMid meet"></svg>
           </div>
-          <div class="visual-legend" aria-label="Leyenda de arcos de atención">
+          <div class="visual-legend" aria-label="Leyenda de arcos de atención" data-i18n-aria="ariaArcsLegend">
             <span class="leg-item"><i class="leg-dot dot-query"></i><span data-i18n="legQuery">Token consultado</span></span>
             <span class="leg-item"><i class="leg-line line-strong"></i><span data-i18n="legStrong">Pista más fuerte</span></span>
             <span class="leg-item"><i class="leg-line line-prob"></i><span data-i18n="legProb">Probabilidad alta</span></span>
@@ -214,7 +257,7 @@
             <p class="instrument-desc" data-i18n="beamDesc">Las 3 continuaciones más probables a 3 tokens de distancia (3 → 2 → 2). Haz clic en una rama para agregarla.</p>
           </div>
           <div class="inline-selects">
-            <span id="beam-hover-readout" class="mono muted-note">Clic en una rama para aplicarla al prompt</span>
+            <span id="beam-hover-readout" class="mono muted-note" data-i18n="beamHoverDefault">Clic en una rama para aplicarla al prompt</span>
             <button type="button" class="btn-help" data-help="help-beam" aria-expanded="false" data-i18n="btnExplain">?</button>
           </div>
         </header>
@@ -269,16 +312,16 @@
         <div class="xray-layout">
           <div>
             <div class="subpanel-bar">
-              <span class="subpanel-title">Capas y cabezas (<span id="atlas-dims" class="mono">3 × 4</span>)</span>
-              <span id="surgery-summary-readout" class="mono muted-note">Sin cirugía activa</span>
+              <span class="subpanel-title"><span data-i18n="xrayLayersHeads">Capas y cabezas</span> (<span id="atlas-dims" class="mono">3 × 4</span>)</span>
+              <span id="surgery-summary-readout" class="mono muted-note" data-i18n="noActiveSurgery">Sin cirugía activa</span>
             </div>
             <div id="layer-surgery-rows" class="layer-surgery-rows"></div>
           </div>
 
           <div>
             <div class="subpanel-bar">
-              <span class="subpanel-title">Matriz causal <span id="xray-active-head" class="mono">L1·H1</span></span>
-              <span id="heatmap-hover-readout" class="mono muted-note">−∞ arriba</span>
+              <span class="subpanel-title"><span data-i18n="causalMatrixSub">Matriz causal</span> <span id="xray-active-head" class="mono">L1·H1</span></span>
+              <span id="heatmap-hover-readout" class="mono muted-note" data-i18n="heatmapUpperMask">−∞ arriba</span>
             </div>
             <div class="canvas-frame">
               <canvas id="attention-heatmap" width="320" height="320"></canvas>
@@ -291,7 +334,7 @@
         <header class="instrument-head">
           <div>
             <h2 data-i18n="scannerTitle">Escáner causal ΔKL (ablación uno a uno)</h2>
-            <p class="instrument-desc">Divergencia en bits al silenciar cada cabeza individual. Haz clic en una barra para silenciarla.</p>
+            <p class="instrument-desc" data-i18n="scannerDesc">Divergencia en bits al silenciar cada cabeza individual. Haz clic en una barra para silenciarla.</p>
           </div>
         </header>
         <div id="kl-scanner-bars" class="scanner-bars"></div>
@@ -313,11 +356,11 @@
           <header class="instrument-head">
             <div>
               <h2 data-i18n="mlpTitle">Neuronas MLP tras GELU (clic para silenciar / amplificar)</h2>
-              <p class="instrument-desc" id="mlp-stats-readout">activas: —</p>
+              <p class="instrument-desc" id="mlp-stats-readout">—</p>
             </div>
           </header>
           <div id="mlp-neurons" class="mlp-grid"></div>
-          <div id="mlp-hover-readout" class="mono muted-note" style="margin-top: 8px; min-height: 1.3em;">—</div>
+          <div id="mlp-hover-readout" class="mono muted-note" data-i18n="mlpHoverDefault" style="margin-top: 8px; min-height: 1.3em;">Pasa el cursor sobre una neurona o haz clic para ciclar 0× / 2× / 1×</div>
         </article>
       </div>
     </section>
@@ -363,7 +406,7 @@
           <div>
             <div class="subpanel-bar">
               <span class="subpanel-title" data-i18n="causalMatrixTitle">Matriz de recuperación Etapa × Posición</span>
-              <span id="causal-hover-readout" class="mono muted-note">1.0 = recuperación completa del logit limpio</span>
+              <span id="causal-hover-readout" class="mono muted-note" data-i18n="causalHoverDefault">1.0 = recuperación completa del logit limpio</span>
             </div>
             <div class="canvas-frame">
               <canvas id="causal-matrix-canvas" width="660" height="290"></canvas>
@@ -373,7 +416,7 @@
           <div>
             <div class="subpanel-bar">
               <span class="subpanel-title" data-i18n="causalHeadsTitle">Contribución causal por cabeza individual</span>
-              <span class="mono muted-note">Parcheo de salida ctx[l, h]</span>
+              <span class="mono muted-note" data-i18n="causalHeadsSub">Parcheo de salida ctx[l, h]</span>
             </div>
             <div id="causal-heads-bars" class="scanner-bars"></div>
           </div>
@@ -410,7 +453,7 @@
             <canvas id="entropy-curve-canvas" width="460" height="290"></canvas>
           </div>
           <div class="subpanel-bar" style="margin-top: 14px;">
-            <span class="subpanel-title">Norma L2 del flujo residual <span class="mono">‖x‖₂</span></span>
+            <span class="subpanel-title"><span data-i18n="residualNormTitle">Norma L2 del flujo residual</span> <span class="mono">‖x‖₂</span></span>
           </div>
           <div id="residual-norms" class="residual-norms"></div>
         </article>
@@ -438,7 +481,7 @@
           </div>
           <div class="neighbors-panel">
             <div class="subpanel-bar">
-              <span class="subpanel-title">Vecinos por similitud coseno en <span class="mono">R<sup>d</sup></span></span>
+              <span class="subpanel-title"><span data-i18n="pcaNeighborsTitle">Vecinos por similitud coseno en</span> <span class="mono">R<sup>d</sup></span></span>
             </div>
             <p id="pca-hover-readout" class="mono muted-note" data-i18n="pcaHoverDefault">
               Pasa el cursor sobre cualquier token en el mapa para inspeccionar sus vecinos más cercanos.
@@ -494,7 +537,7 @@
           <div>
             <div class="subpanel-bar">
               <span class="subpanel-title" data-i18n="crystTitle">Cristalización de cabezas en vivo</span>
-              <span class="mono muted-note">3 × 4 · evolución de patrones</span>
+              <span class="mono muted-note">3 × 4 · <span data-i18n="crystSub">evolución de patrones</span></span>
             </div>
             <div id="live-cryst-grid" class="cryst-grid"></div>
           </div>
@@ -505,10 +548,10 @@
             <span class="subpanel-title" data-i18n="customCorpusTitle">Corpus de entrenamiento (editable)</span>
             <span id="corpus-meta-readout" class="mono muted-note">—</span>
           </div>
-          <textarea id="custom-corpus-input" rows="6" class="mono" spellcheck="false" aria-label="Texto del corpus personalizado"></textarea>
+          <textarea id="custom-corpus-input" rows="6" class="mono" spellcheck="false" aria-label="Texto del corpus personalizado" data-i18n-aria="ariaCustomCorpus"></textarea>
           <div class="corpus-actions">
             <button type="button" id="btn-apply-custom" class="btn btn-accent" data-i18n="btnApplyCustom">Entrenar BPE + Transformer con este texto</button>
-            <span class="muted-note">Separa ejemplos con una línea en blanco. Se entrena un BPE nuevo y un Transformer limpio al instante.</span>
+            <span class="muted-note" data-i18n="customCorpusHint">Separa ejemplos con una línea en blanco. Se entrena un BPE nuevo y un Transformer limpio al instante.</span>
           </div>
         </div>
       </article>
@@ -519,8 +562,9 @@
         <span data-i18n="footerNote">Micro-GPT · Caja de Cristal — GPT Pre-Norm BPE puro en JS + referencia CLI en Python 1:1</span>
         <a href="https://github.com/Andres-DLT/micro-gpt-cristal" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Repositorio en GitHub</a>
       </div>
-      <nav class="portfolio-strip" aria-label="Portfolio demos">
+      <nav class="portfolio-strip" aria-label="Demos del portafolio" data-i18n-aria="ariaPortfolioNav">
         <span class="pf-label" data-i18n="pfSeries">Explora la serie:</span>
+        <a href="https://andres-dlt.github.io/" class="pf-home" data-i18n="pfHome">← Inicio del portafolio</a>
         <a href="https://andres-dlt.github.io/micro-gpt-cristal/" class="is-current" aria-current="page">Micro-GPT</a>
         <a href="https://andres-dlt.github.io/repo-metropolis/">Repo Metropolis</a>
         <a href="https://andres-dlt.github.io/radiance-sand/">Radiance Sand</a>
@@ -529,6 +573,38 @@
         <a href="https://andres-dlt.github.io/criaturas-evolutivas/">Criaturas</a>
       </nav>
     </footer>
+  </div>
+
+  <!-- Toast accesible para copiar enlace -->
+  <div id="copy-toast" class="copy-toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Tour de bienvenida de 3 pasos (mostrado una vez vía localStorage micro_gpt_tour_v1) -->
+  <div id="tour-overlay" class="tour-overlay" role="dialog" aria-modal="true" aria-labelledby="tour-title" hidden>
+    <div class="tour-dialog">
+      <div class="tour-top">
+        <span id="tour-step-counter" class="tour-counter mono">Paso 1 de 3</span>
+        <div class="tour-dots" role="tablist" aria-label="Pasos del recorrido" data-i18n-aria="ariaTourSteps">
+          <button type="button" class="tour-dot is-active" data-tour-step="0" aria-label="1"></button>
+          <button type="button" class="tour-dot" data-tour-step="1" aria-label="2"></button>
+          <button type="button" class="tour-dot" data-tour-step="2" aria-label="3"></button>
+        </div>
+        <button type="button" id="btn-tour-close" class="btn-tour-close" aria-label="Cerrar recorrido de bienvenida" data-i18n-aria="tourCloseAria">×</button>
+      </div>
+
+      <div class="tour-content">
+        <span id="tour-kicker" class="tour-kicker">1 · Qué ves</span>
+        <h2 id="tour-title" class="tour-title">Un Transformer GPT real abierto como caja de cristal</h2>
+        <div id="tour-body" class="tour-body"></div>
+      </div>
+
+      <div class="tour-footer">
+        <button type="button" id="btn-tour-skip" class="btn btn-ghost btn-xs" data-i18n="tourSkip">Saltar</button>
+        <div class="tour-nav-btns">
+          <button type="button" id="btn-tour-prev" class="btn btn-secondary btn-xs" data-i18n="tourBack">← Anterior</button>
+          <button type="button" id="btn-tour-next" class="btn btn-accent btn-xs" data-i18n="tourNext">Siguiente →</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="src/app.js"></script>

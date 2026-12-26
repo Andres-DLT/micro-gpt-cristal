@@ -15,7 +15,7 @@ function palette() {
         well: '#1a1815',
         ink: '#ece7dc',
         inkSoft: '#b8b0a1',
-        inkFaint: '#877f72',
+        inkFaint: '#a19889',
         grid: 'rgba(236, 231, 220, 0.11)',
         cobalt: '#5c98dc',
         vermilion: '#e06d49',
@@ -28,7 +28,7 @@ function palette() {
         well: '#f4f0e6',
         ink: '#171511',
         inkSoft: '#524d43',
-        inkFaint: '#7a7366',
+        inkFaint: '#5f584c',
         grid: 'rgba(23, 21, 17, 0.09)',
         cobalt: '#1b4d89',
         vermilion: '#c2451f',
@@ -240,7 +240,7 @@ export function renderAttentionArcs(svg, { model, trace, tokenizer, activeLayer,
 /* --------------------------------------------------------------------------
    2. Árbol Beam Search (3 pasos: 3 -> 2 -> 2) en SVG interactivo
    -------------------------------------------------------------------------- */
-export function renderBeamTree(svg, { tree, tokenizer, onApplyPath, hoverEl }) {
+export function renderBeamTree(svg, { tree, tokenizer, onApplyPath, hoverEl, lang = 'es' }) {
   const pal = palette();
   while (svg.firstChild) svg.removeChild(svg.firstChild);
 
@@ -331,7 +331,9 @@ export function renderBeamTree(svg, { tree, tokenizer, onApplyPath, hoverEl }) {
       g.addEventListener('mouseenter', () => {
         if (hoverEl) {
           const decoded = tokenizer.decode(fullPath).replaceAll('\n', '↵');
-          hoverEl.textContent = `Rama: "${decoded}" · P_acum=${(node.cumProb * 100).toFixed(2)}% (logP=${node.logProb.toFixed(2)})`;
+          const prefix = lang === 'en' ? 'Branch' : 'Rama';
+          const cumKey = lang === 'en' ? 'P_cum' : 'P_acum';
+          hoverEl.textContent = `${prefix}: "${decoded}" · ${cumKey}=${(node.cumProb * 100).toFixed(2)}% (logP=${node.logProb.toFixed(2)})`;
         }
       });
       g.addEventListener('click', () => onApplyPath(fullPath));

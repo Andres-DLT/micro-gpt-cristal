@@ -7,7 +7,9 @@
  *   5. Embeddings 2D (PCA exacta de Jacobi + vecinos coseno)
  *   6. Entrenar en Vivo (AdamW + curva de pérdida + cristalización + corpus propio)
  *
- * Incluye modo Claro/Oscuro, cambio ES/EN, Exportar/Importar JSON y Compartir por URL #hash.
+ * Incluye paridad 100% ES/EN, estado compartible en URL (history.replaceState),
+ * prompt personalizado con normalización/vocabulario, cuestionario relámpago de 3 preguntas,
+ * recorrido de bienvenida de 3 pasos (localStorage micro_gpt_tour_v1), tema Claro/Oscuro y Export/Import JSON.
  */
 
 import { BPETokenizer } from './bpe.js';
@@ -32,6 +34,12 @@ import {
 } from './interpretability.js';
 import { createTranslator } from './i18n.js';
 import {
+  PRESET_QUICK_PROMPTS,
+  getSupportedChars,
+  formatAllowedChars,
+  normalizePromptForTokenizer,
+} from './prompt-utils.js';
+import {
   divergingColor,
   renderAttentionArcs,
   renderBeamTree,
@@ -43,12 +51,47 @@ import {
   drawPCAMap,
 } from './visuals.js';
 
+const TOUR_STORAGE_KEY = 'micro_gpt_tour_v1';
+const VALID_TABS = ['explore', 'xray', 'causal', 'lens', 'embed', 'train'];
+
+const QUIZ_SPEC = [
+  {
+    qKey: 'quizQ1',
+    optKeys: ['quizQ1Opt0', 'quizQ1Opt1', 'quizQ1Opt2'],
+    expKey: 'quizQ1Exp',
+    correct: 0,
+  },
+  {
+    qKey: 'quizQ2',
+    optKeys: ['quizQ2Opt0', 'quizQ2Opt1', 'quizQ2Opt2'],
+    expKey: 'quizQ2Exp',
+    correct: 1,
+  },
+  {
+    qKey: 'quizQ3',
+    optKeys: ['quizQ3Opt0', 'quizQ3Opt1', 'quizQ3Opt2'],
+    expKey: 'quizQ3Exp',
+    correct: 0,
+  },
+];
+
 function escapeHtml(s) {
   return String(s)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function formatVisibleChar(ch) {
+  if (ch === ' ') return '␣';
+  if (ch === '\n') return '↵';
+  if (ch === '\t') return '⇥';
+  return ch;
 }
 
 class MicroGPTStudio {
@@ -79,6 +122,10 @@ class MicroGPTStudio {
     this._genTimer = null;
 
     this.promptText = '';
+    this._promptAnalysis = null;
+    this._lastRawTokenCount = 0;
+    this.alphabetVisible = false;
+
     this.activeLayer = 0;
     this.activeHead = 0;
     this.inspectedPos = 0;
@@ -87,10 +134,23 @@ class MicroGPTStudio {
     this.topK = 8;
     this.lr = 0.006;
     this.parallelSeed = 2026;
-    this.statusText = 'Cargando presets…';
+    this.statusState = { key: 'statusLoading', params: {} };
+
+    this.quizOpen = false;
+    this.quizAnswers = QUIZ_SPEC.map(() => null);
+
+    this.tourOpen = false;
+    this.tourStep = 0;
+    this._tourReturnFocus = null;
+
+    this._shareTimer = null;
+    this._toastTimer = null;
+    this._urlSyncTimer = null;
+    this._hydrating = true;
 
     this._lastKlScan = null;
     this._lastCausal = null;
+    this._lastPcaTokenId = null;
     this._heatmapGeom = null;
     this._causalGeom = null;
     this._pcaNodes = [];
@@ -100,8 +160,9 @@ class MicroGPTStudio {
     this._cacheDom();
     this._bindEvents();
     this.setLanguage('es', false);
-    this.setView('guided');
-    this._selectLesson(0);
+    this.setView('guided', false);
+    this._selectLesson(0, false);
+    this._renderQuiz();
     this._bootstrap();
   }
 
@@ -112,6 +173,8 @@ class MicroGPTStudio {
       btnViewLab: id('btn-view-lab'),
       btnOpenLab: id('btn-open-lab'),
       presetSelect: id('preset-select'),
+      optPresetProsa: id('opt-preset-prosa'),
+      btnTour: id('btn-tour'),
       btnLang: id('btn-lang'),
       btnTheme: id('btn-theme'),
       btnShare: id('btn-share'),
@@ -126,6 +189,14 @@ class MicroGPTStudio {
       btnLessonTry: id('btn-lesson-try'),
       btnLessonNext: id('btn-lesson-next'),
 
+      quizSection: id('quiz-section'),
+      quizScoreBadge: id('quiz-score-badge'),
+      btnToggleQuiz: id('btn-toggle-quiz'),
+      quizBody: id('quiz-body'),
+      quizGrid: id('quiz-grid'),
+      quizResultBanner: id('quiz-result-banner'),
+      btnQuizReset: id('btn-quiz-reset'),
+
       metricStep: id('metric-step'),
       metricLoss: id('metric-loss'),
       metricBaseline: id('metric-baseline'),
@@ -135,6 +206,10 @@ class MicroGPTStudio {
       metricStatus: id('metric-status'),
 
       promptInput: id('prompt-input'),
+      promptExamples: id('prompt-examples'),
+      btnToggleAlphabet: id('btn-toggle-alphabet'),
+      promptVocabFeedback: id('prompt-vocab-feedback'),
+      promptAllowedChars: id('prompt-allowed-chars'),
       btnGenerate: id('btn-generate'),
       btnGenOne: id('btn-gen-one'),
       btnResetPrompt: id('btn-reset-prompt'),
@@ -214,6 +289,19 @@ class MicroGPTStudio {
       corpusMetaReadout: id('corpus-meta-readout'),
       customCorpusInput: id('custom-corpus-input'),
       btnApplyCustom: id('btn-apply-custom'),
+
+      copyToast: id('copy-toast'),
+
+      tourOverlay: id('tour-overlay'),
+      tourStepCounter: id('tour-step-counter'),
+      tourKicker: id('tour-kicker'),
+      tourTitle: id('tour-title'),
+      tourBody: id('tour-body'),
+      btnTourClose: id('btn-tour-close'),
+      btnTourSkip: id('btn-tour-skip'),
+      btnTourPrev: id('btn-tour-prev'),
+      btnTourNext: id('btn-tour-next'),
+      tourDots: Array.from(document.querySelectorAll('.tour-dot')),
     };
   }
 
@@ -237,6 +325,43 @@ class MicroGPTStudio {
     this.el.btnLessonTry.addEventListener('click', () => this._runLesson(this.activeLesson));
     this.el.btnLessonNext.addEventListener('click', () => this._selectLesson((this.activeLesson + 1) % 6));
 
+    // Cuestionario relámpago
+    this.el.btnToggleQuiz.addEventListener('click', () => this._setQuizOpen(!this.quizOpen));
+    this.el.btnQuizReset.addEventListener('click', () => {
+      this.quizAnswers = QUIZ_SPEC.map(() => null);
+      this._renderQuiz();
+    });
+
+    // Tour de bienvenida (3 pasos)
+    this.el.btnTour.addEventListener('click', () => this._openTour(0, this.el.btnTour));
+    this.el.btnTourClose.addEventListener('click', () => this._closeTour(true));
+    this.el.btnTourSkip.addEventListener('click', () => this._closeTour(true));
+    this.el.btnTourPrev.addEventListener('click', () => {
+      if (this.tourStep > 0) this._setTourStep(this.tourStep - 1);
+    });
+    this.el.btnTourNext.addEventListener('click', () => {
+      if (this.tourStep < 2) this._setTourStep(this.tourStep + 1);
+      else this._closeTour(true);
+    });
+    this.el.tourDots.forEach((dot) => {
+      dot.addEventListener('click', () => this._setTourStep(Number(dot.dataset.tourStep)));
+    });
+    this.el.tourOverlay.addEventListener('click', (ev) => {
+      if (ev.target === this.el.tourOverlay) this._closeTour(true);
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (!this.tourOpen) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this._closeTour(true);
+      } else if (ev.key === 'ArrowRight') {
+        if (this.tourStep < 2) this._setTourStep(this.tourStep + 1);
+      } else if (ev.key === 'ArrowLeft') {
+        if (this.tourStep > 0) this._setTourStep(this.tourStep - 1);
+      }
+    });
+
+    // Drawers de ayuda ?
     document.querySelectorAll('.btn-help[data-help]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = document.getElementById(btn.dataset.help);
@@ -267,20 +392,30 @@ class MicroGPTStudio {
       this.setTheme(this.theme === 'light' ? 'dark' : 'light');
     });
 
-    // Compartir URL #hash
+    // Copiar enlace compartible
     this.el.btnShare.addEventListener('click', () => this._shareHashLink());
 
     // Exportar / Importar .json
     this.el.btnExport.addEventListener('click', () => this._exportJson());
     this.el.inputImport.addEventListener('change', (ev) => this._importJson(ev));
 
-    // Prompt y generación
+    // Alfabeto permitido
+    this.el.btnToggleAlphabet.addEventListener('click', () => {
+      this.alphabetVisible = !this.alphabetVisible;
+      this.el.promptAllowedChars.hidden = !this.alphabetVisible;
+      this.el.btnToggleAlphabet.setAttribute('aria-expanded', String(this.alphabetVisible));
+    });
+
+    // Prompt personalizado y generación
     this.el.promptInput.addEventListener('input', () => {
       this.stopGeneration();
       this.promptText = this.el.promptInput.value;
       this._lastKlScan = null;
       this._syncToLastToken();
+      const ids = this._getContextIds();
+      this._setStatus('statusCustomPrompt', { count: ids.length });
       this.renderAll();
+      this._syncUrlState(false);
     });
 
     this.el.btnGenerate.addEventListener('click', () => {
@@ -299,6 +434,7 @@ class MicroGPTStudio {
       this._lastKlScan = null;
       this._syncToLastToken();
       this.renderAll();
+      this._syncUrlState(true);
     });
 
     this.el.tempSlider.addEventListener('input', () => {
@@ -306,11 +442,13 @@ class MicroGPTStudio {
       this.el.tempValue.textContent = this.temperature.toFixed(2);
       this._lastKlScan = null;
       this.renderAll();
+      this._syncUrlState(false);
     });
     this.el.topkSlider.addEventListener('input', () => {
       this.topK = Number(this.el.topkSlider.value);
       this.el.topkValue.textContent = String(this.topK);
       this.renderAll();
+      this._syncUrlState(false);
     });
 
     // Selectores de capa/cabeza en pestaña 1
@@ -318,11 +456,13 @@ class MicroGPTStudio {
       this.activeLayer = Number(this.el.exploreLayerSelect.value);
       this._autoPickBestKey();
       this.renderAll();
+      this._syncUrlState(true);
     });
     this.el.exploreHeadSelect.addEventListener('change', () => {
       this.activeHead = Number(this.el.exploreHeadSelect.value);
       this._autoPickBestKey();
       this.renderAll();
+      this._syncUrlState(true);
     });
 
     // Cirugía y Rayos X
@@ -332,8 +472,9 @@ class MicroGPTStudio {
     });
     this.el.btnResetSurgery.addEventListener('click', () => {
       this.model.resetSurgery();
-      this.statusText = this.i18n.lang === 'es' ? 'Cirugía restaurada (1×)' : 'Surgery reset (1×)';
+      this._setStatus('statusSurgeryReset');
       this.renderAll();
+      this._syncUrlState(true);
     });
     this.el.btnRunParallel.addEventListener('click', () => {
       this.parallelSeed = (this.parallelSeed + 97) % 99991;
@@ -375,7 +516,13 @@ class MicroGPTStudio {
         const row = this._lastCausal.matrix[r];
         const cell = row.cells[c];
         const tok = this.tokenizer.formatToken(this._lastCausal.cleanIds[c + this._lastCausal.cleanShift]);
-        this.el.causalHoverReadout.textContent = `${row.label} @ pos ${c} ("${tok}") → recuperación ${(cell.recovery * 100).toFixed(1)}% (Δlogit ${cell.diff.toFixed(2)})`;
+        this.el.causalHoverReadout.textContent = this.i18n.t('causalHoverCell', {
+          stage: row.label,
+          pos: c,
+          tok,
+          pct: (cell.recovery * 100).toFixed(1),
+          diff: cell.diff.toFixed(2),
+        });
       }
     });
 
@@ -408,7 +555,7 @@ class MicroGPTStudio {
     this.el.btnStep1.addEventListener('click', () => {
       this.stopTraining();
       this.trainOneStep(true);
-      this.statusText = `Paso ${this.stepCount}`;
+      this._setStatus('statusStep', { step: this.stepCount });
       this.renderAll();
     });
     this.el.btnStep25.addEventListener('click', () => this.runStepsBurst(25));
@@ -422,7 +569,7 @@ class MicroGPTStudio {
       this.history = [{ step: 0, trainLoss: tLoss, valLoss: vLoss }];
       this._lastKlScan = null;
       this._lastCausal = null;
-      this.statusText = this.i18n.lang === 'es' ? 'Pesos reiniciados al azar (paso 0)' : 'Weights randomized (step 0)';
+      this._setStatus('statusWeightsReset');
       this.renderAll();
     });
     this.el.btnRestorePreset.addEventListener('click', () => this.loadPreset(this.presetId));
@@ -440,21 +587,68 @@ class MicroGPTStudio {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.presetsBundle = await res.json();
     } catch (err) {
-      this.statusText = `Error cargando presets: ${err.message}`;
+      this._setStatus('statusLoadError', { msg: err.message });
       this._renderTelemetry();
+      this._hydrating = false;
       return;
     }
 
-    const hashState = this._parseHashState();
-    if (hashState.lang) this.setLanguage(hashState.lang, false);
-    if (hashState.theme) this.setTheme(hashState.theme, false);
+    const urlState = this._parseUrlState();
+    if (urlState.lang) this.setLanguage(urlState.lang, false);
+    if (urlState.theme) this.setTheme(urlState.theme, false);
+    if (urlState.view) this.setView(urlState.view, false);
+    if (urlState.lesson !== undefined && Number.isFinite(urlState.lesson)) {
+      this._selectLesson(urlState.lesson, false);
+    }
 
     const initialPreset =
-      hashState.preset && this.presetsBundle.presets[hashState.preset] ? hashState.preset : 'codigo-js';
+      urlState.preset && this.presetsBundle.presets[urlState.preset] ? urlState.preset : 'codigo-js';
     this.el.presetSelect.value = initialPreset;
-    this.loadPreset(initialPreset, hashState);
+    this.loadPreset(initialPreset, urlState);
+
+    this._hydrating = false;
+    this._maybeOpenWelcomeTour();
   }
 
+  /* ------------------------------------------------------------------------
+     Estado traducible de la barra de telemetría
+     ------------------------------------------------------------------------ */
+  _setStatus(key, params = {}) {
+    this.statusState = { key, params };
+  }
+
+  _formatStatus() {
+    const { key, params } = this.statusState || { key: 'statusLoading', params: {} };
+    if (key === 'statusPresetLoaded') {
+      const preset = this.presetsBundle?.presets?.[params.presetId] || PRESET_CORPORA[params.presetId];
+      const name = this.i18n.lang === 'en' ? preset?.nameEn || params.presetId : preset?.nameEs || params.presetId;
+      return this.i18n.t(key, { name, steps: params.steps ?? this.stepCount });
+    }
+    return this.i18n.t(key, params);
+  }
+
+  _formatStageLabel(stageId, fallback = '') {
+    if (stageId === 'emb') return this.i18n.t('stageEmb');
+    const mAttn = /^l(\d+)_attn$/.exec(stageId);
+    if (mAttn) return this.i18n.t('stageLayerAttn', { l: Number(mAttn[1]) + 1 });
+    const mMlp = /^l(\d+)_mlp$/.exec(stageId);
+    if (mMlp) return this.i18n.t('stageLayerMlp', { l: Number(mMlp[1]) + 1 });
+    return fallback || stageId;
+  }
+
+  _updatePromptPlaceholder() {
+    const key =
+      this.presetId === 'prosa-es'
+        ? 'promptPlaceholderProsa'
+        : this.presetId === 'codigo-py'
+          ? 'promptPlaceholderPy'
+          : 'promptPlaceholderJs';
+    this.el.promptInput.placeholder = this.i18n.t(key);
+  }
+
+  /* ------------------------------------------------------------------------
+     Carga de checkpoints preentrenados
+     ------------------------------------------------------------------------ */
   loadPreset(presetId, overrides = {}) {
     this.stopTraining();
     this.stopGeneration();
@@ -474,21 +668,23 @@ class MicroGPTStudio {
     this.stepCount = preset.steps ?? 0;
     this.history = Array.isArray(preset.history) ? [...preset.history] : [];
 
-    this.promptText = overrides.prompt ?? preset.defaultPrompt;
+    this.promptText = overrides.prompt !== undefined ? overrides.prompt : preset.defaultPrompt;
     this.el.promptInput.value = this.promptText;
-    if (overrides.temp) {
-      this.temperature = overrides.temp;
+    this._updatePromptPlaceholder();
+
+    if (overrides.temp && Number.isFinite(overrides.temp)) {
+      this.temperature = Math.max(0.1, Math.min(1.8, overrides.temp));
       this.el.tempSlider.value = String(this.temperature);
       this.el.tempValue.textContent = this.temperature.toFixed(2);
     }
-    if (overrides.topK) {
-      this.topK = overrides.topK;
+    if (overrides.topK && Number.isFinite(overrides.topK)) {
+      this.topK = Math.max(1, Math.min(32, Math.round(overrides.topK)));
       this.el.topkSlider.value = String(this.topK);
       this.el.topkValue.textContent = String(this.topK);
     }
 
-    this.activeLayer = Math.min(overrides.layer ?? 0, this.model.config.nLayers - 1);
-    this.activeHead = Math.min(overrides.head ?? 0, this.model.config.nHeads - 1);
+    this.activeLayer = Math.max(0, Math.min(overrides.layer ?? 0, this.model.config.nLayers - 1));
+    this.activeHead = Math.max(0, Math.min(overrides.head ?? 0, this.model.config.nHeads - 1));
     if (overrides.surgery) this._applyCompactSurgery(overrides.surgery);
 
     this._populateLayerHeadSelects();
@@ -496,23 +692,32 @@ class MicroGPTStudio {
     this._populateCausalDefaults();
 
     this.el.customCorpusInput.value = corpusMeta.lines.slice(0, 28).join('\n\n');
-    this.el.corpusMetaReadout.textContent = `${this.dataset.lines.length} secuencias · V=${this.tokenizer.vocabSize} BPE`;
+    this._renderCorpusMeta();
 
     this._syncToLastToken();
-    if (overrides.pos !== undefined) {
+    if (overrides.pos !== undefined && Number.isFinite(overrides.pos)) {
       this.inspectedPos = Math.max(0, Math.min(overrides.pos, this._getContextIds().length - 1));
       this._autoPickBestKey();
     }
 
     this._lastKlScan = null;
     this._lastCausal = null;
-    this.statusText =
-      this.i18n.lang === 'es'
-        ? `Checkpoint ${preset.nameEs} (${this.stepCount} pasos · Int16)`
-        : `Checkpoint ${preset.nameEn} (${this.stepCount} steps · Int16)`;
+    this._lastPcaTokenId = null;
+    this._setStatus('statusPresetLoaded', { presetId, steps: this.stepCount });
 
-    if (overrides.tab) this.switchTab(overrides.tab, false);
+    if (overrides.tab && VALID_TABS.includes(overrides.tab)) {
+      this.switchTab(overrides.tab, false);
+    }
     this.renderAll();
+    if (!this._hydrating) this._syncUrlState(true);
+  }
+
+  _renderCorpusMeta() {
+    if (!this.dataset || !this.tokenizer) return;
+    this.el.corpusMetaReadout.textContent = this.i18n.t('corpusMetaTpl', {
+      count: this.dataset.lines.length,
+      vocab: this.tokenizer.vocabSize,
+    });
   }
 
   _populateLayerHeadSelects() {
@@ -562,7 +767,10 @@ class MicroGPTStudio {
     this.el.causalFoilSelect.value = String(fId);
   }
 
-  setView(mode) {
+  /* ------------------------------------------------------------------------
+     Vista Guiado/Lab, Lecciones, Cuestionario Relámpago y Tour de 3 pasos
+     ------------------------------------------------------------------------ */
+  setView(mode, syncUrl = true) {
     this.viewMode = mode === 'lab' ? 'lab' : 'guided';
     document.body.setAttribute('data-view', this.viewMode);
     this.el.btnViewGuided.classList.toggle('is-active', this.viewMode === 'guided');
@@ -570,9 +778,10 @@ class MicroGPTStudio {
     if (this.viewMode === 'guided' && ['causal', 'embed', 'train'].includes(this.activeTab)) {
       this.switchTab('explore', Boolean(this.model));
     }
+    if (syncUrl && !this._hydrating) this._syncUrlState(true);
   }
 
-  _selectLesson(idx) {
+  _selectLesson(idx, syncUrl = true) {
     this.activeLesson = Math.max(0, Math.min(5, idx));
     const n = this.activeLesson + 1;
     this.el.lessonTitle.textContent = this.i18n.t(`l${n}Title`);
@@ -583,6 +792,7 @@ class MicroGPTStudio {
       tab.classList.toggle('is-active', ti === this.activeLesson);
       tab.classList.toggle('is-done', this.lessonsDone.has(ti));
     });
+    if (syncUrl && !this._hydrating) this._syncUrlState(true);
   }
 
   _runLesson(idx) {
@@ -602,7 +812,6 @@ class MicroGPTStudio {
       const trace = this.model.forward(ids);
       const t = trace.T - 1;
       this.inspectedPos = t;
-      // Buscar cabeza (l, h) con mayor peso hacia un token anterior s < t
       let bestL = 0;
       let bestH = 0;
       let bestS = 0;
@@ -642,13 +851,17 @@ class MicroGPTStudio {
         this.model.surgery.headScales[top.layer][top.head] = 0;
         this.activeLayer = top.layer;
         this.activeHead = top.head;
-        this.statusText =
-          this.i18n.lang === 'en'
-            ? `Muted L${top.layer + 1}·H${top.head + 1} (ΔKL ${top.kl.toFixed(2)}b)`
-            : `Cabeza L${top.layer + 1}·H${top.head + 1} silenciada (ΔKL ${top.kl.toFixed(2)}b)`;
+        this._setStatus('statusHeadMuted', {
+          l: top.layer + 1,
+          h: top.head + 1,
+          kl: top.kl.toFixed(2),
+        });
       }
       this.renderAll();
-      this.el.parallelCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      this.el.parallelCard?.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
     } else if (idx === 4) {
       this.switchTab('lens', true);
     } else if (idx === 5) {
@@ -657,9 +870,174 @@ class MicroGPTStudio {
       this.runStepsBurst(25);
     }
     this._selectLesson(idx);
+    this._syncUrlState(true);
+  }
+
+  /* --- Cuestionario relámpago (3 preguntas) --- */
+  _setQuizOpen(open) {
+    this.quizOpen = Boolean(open);
+    this.el.quizBody.hidden = !this.quizOpen;
+    this.el.btnToggleQuiz.setAttribute('aria-expanded', String(this.quizOpen));
+    this.el.btnToggleQuiz.textContent = this.quizOpen
+      ? this.i18n.t('quizToggleClose')
+      : this.i18n.t('quizToggleOpen');
+  }
+
+  _renderQuiz() {
+    const total = QUIZ_SPEC.length;
+    let score = 0;
+    let answered = 0;
+    QUIZ_SPEC.forEach((item, qi) => {
+      const sel = this.quizAnswers[qi];
+      if (sel !== null) {
+        answered++;
+        if (sel === item.correct) score++;
+      }
+    });
+
+    this.el.quizScoreBadge.textContent = this.i18n.t('quizScoreBadge', { score, total });
+    this.el.btnToggleQuiz.textContent = this.quizOpen
+      ? this.i18n.t('quizToggleClose')
+      : this.i18n.t('quizToggleOpen');
+
+    this.el.quizGrid.innerHTML = '';
+    QUIZ_SPEC.forEach((item, qi) => {
+      const sel = this.quizAnswers[qi];
+      const isAnswered = sel !== null;
+      const isRight = sel === item.correct;
+
+      const card = document.createElement('div');
+      card.className = 'quiz-q';
+      card.dataset.question = String(qi);
+
+      const promptP = document.createElement('p');
+      promptP.className = 'quiz-q-prompt';
+      promptP.textContent = this.i18n.t(item.qKey);
+      card.appendChild(promptP);
+
+      const optsWrap = document.createElement('div');
+      optsWrap.className = 'quiz-opts';
+      item.optKeys.forEach((optKey, oi) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'quiz-opt';
+        btn.dataset.q = String(qi);
+        btn.dataset.opt = String(oi);
+        btn.textContent = this.i18n.t(optKey);
+        if (isAnswered) {
+          if (oi === item.correct) btn.classList.add('is-correct');
+          else if (oi === sel) btn.classList.add('is-wrong');
+          btn.setAttribute('aria-pressed', String(oi === sel));
+        } else {
+          btn.setAttribute('aria-pressed', 'false');
+        }
+        btn.addEventListener('click', () => {
+          this.quizAnswers[qi] = oi;
+          this._renderQuiz();
+        });
+        optsWrap.appendChild(btn);
+      });
+      card.appendChild(optsWrap);
+
+      if (isAnswered) {
+        const exp = document.createElement('p');
+        exp.className = `quiz-exp ${isRight ? 'is-correct' : 'is-wrong'}`;
+        const tag = isRight ? this.i18n.t('quizFeedbackCorrect') : this.i18n.t('quizFeedbackWrong');
+        exp.innerHTML = `<span class="quiz-exp-tag">${escapeHtml(tag)}:</span>${escapeHtml(this.i18n.t(item.expKey))}`;
+        card.appendChild(exp);
+      }
+
+      this.el.quizGrid.appendChild(card);
+    });
+
+    if (answered === total) {
+      this.el.quizResultBanner.classList.remove('hidden');
+      this.el.quizResultBanner.classList.toggle('is-partial', score < total);
+      this.el.quizResultBanner.textContent =
+        score === total
+          ? this.i18n.t('quizResultPerfect')
+          : this.i18n.t('quizResultPartial', { score, total });
+    } else {
+      this.el.quizResultBanner.classList.add('hidden');
+    }
+  }
+
+  /* --- Recorrido de bienvenida de 3 pasos --- */
+  _maybeOpenWelcomeTour() {
+    try {
+      if (window.localStorage.getItem(TOUR_STORAGE_KEY) === '1') return;
+    } catch {
+      // Si localStorage está bloqueado, mostrar el recorrido sin lanzar error
+    }
+    this._openTour(0, null);
+  }
+
+  _openTour(step = 0, returnEl = null) {
+    this._tourReturnFocus = returnEl || document.activeElement;
+    this.tourOpen = true;
+    this.el.tourOverlay.hidden = false;
+    this._setTourStep(step);
+    this.el.btnTourNext.focus();
+  }
+
+  _closeTour(markSeen = true) {
+    if (!this.tourOpen) return;
+    this.tourOpen = false;
+    this.el.tourOverlay.hidden = true;
+    if (markSeen) {
+      try {
+        window.localStorage.setItem(TOUR_STORAGE_KEY, '1');
+      } catch {
+        // Ignorar errores de cuota/privacidad
+      }
+    }
+    const target = this._tourReturnFocus && document.contains(this._tourReturnFocus)
+      ? this._tourReturnFocus
+      : this.el.btnTour;
+    if (target && typeof target.focus === 'function') target.focus();
+  }
+
+  _setTourStep(step) {
+    this.tourStep = Math.max(0, Math.min(2, step));
+    this._renderTourStep();
+  }
+
+  _renderTourStep() {
+    const s = this.tourStep;
+    this.el.tourStepCounter.textContent = this.i18n.t('tourStepCounter', { cur: s + 1, total: 3 });
+    this.el.btnTourClose.setAttribute('aria-label', this.i18n.t('tourCloseAria'));
+
+    this.el.tourDots.forEach((dot, idx) => {
+      dot.classList.toggle('is-active', idx === s);
+      dot.setAttribute('aria-selected', String(idx === s));
+    });
+
+    if (s === 0) {
+      this.el.tourKicker.textContent = this.i18n.t('tour1Kicker');
+      this.el.tourTitle.textContent = this.i18n.t('tour1Title');
+      this.el.tourBody.innerHTML = `<p>${escapeHtml(this.i18n.t('tour1Body'))}</p>`;
+    } else if (s === 1) {
+      this.el.tourKicker.textContent = this.i18n.t('tour2Kicker');
+      this.el.tourTitle.textContent = this.i18n.t('tour2Title');
+      this.el.tourBody.innerHTML = `<p>${escapeHtml(this.i18n.t('tour2Body'))}</p>`;
+    } else {
+      this.el.tourKicker.textContent = this.i18n.t('tour3Kicker');
+      this.el.tourTitle.textContent = this.i18n.t('tour3Title');
+      this.el.tourBody.innerHTML = `
+        <ul class="tour-list">
+          <li>${escapeHtml(this.i18n.t('tour3Item1'))}</li>
+          <li>${escapeHtml(this.i18n.t('tour3Item2'))}</li>
+          <li>${escapeHtml(this.i18n.t('tour3Item3'))}</li>
+        </ul>
+      `;
+    }
+
+    this.el.btnTourPrev.hidden = s === 0;
+    this.el.btnTourNext.textContent = s === 2 ? this.i18n.t('tourFinish') : this.i18n.t('tourNext');
   }
 
   switchTab(tabId, shouldRender = true) {
+    if (!VALID_TABS.includes(tabId)) return;
     if (['causal', 'embed', 'train'].includes(tabId) && this.viewMode === 'guided') {
       this.viewMode = 'lab';
       document.body.setAttribute('data-view', 'lab');
@@ -680,24 +1058,81 @@ class MicroGPTStudio {
       if (tabId === 'causal' && !this._lastCausal) this._runCausalNow();
       this.renderAll();
     }
+    if (!this._hydrating) this._syncUrlState(true);
   }
 
   setLanguage(lang, shouldRender = true) {
     this.i18n.setLang(lang);
-    document.documentElement.lang = lang;
-    this.el.btnLang.textContent = lang === 'es' ? 'ES / en' : 'es / EN';
+    document.documentElement.lang = this.i18n.lang;
+    document.title = this.i18n.t('docTitle');
+    this.el.btnLang.textContent = this.i18n.lang === 'es' ? 'ES / en' : 'es / EN';
+    this.el.btnLang.title = this.i18n.t('ariaLangToggle');
+
     document.querySelectorAll('[data-i18n]').forEach((node) => {
       const key = node.getAttribute('data-i18n');
       if (key === 'themeDark' || key === 'themeLight') return;
       node.textContent = this.i18n.t(key);
     });
+    document.querySelectorAll('[data-i18n-aria]').forEach((node) => {
+      const key = node.getAttribute('data-i18n-aria');
+      node.setAttribute('aria-label', this.i18n.t(key));
+    });
+
     this.el.btnTheme.textContent =
       this.theme === 'light' ? this.i18n.t('themeDark') : this.i18n.t('themeLight');
     this.el.btnToggleLessons.textContent = this.lessonsVisible
       ? this.i18n.t('btnHideLessons')
       : this.i18n.t('btnShowLessons');
-    this._selectLesson(this.activeLesson);
+    this.el.btnGenerate.textContent = this.isGenerating
+      ? this.i18n.t('btnStop')
+      : this.i18n.t('btnGenerate');
+    this.el.btnTrainToggle.textContent = this.isTraining
+      ? this.i18n.t('btnTrainPause')
+      : this.i18n.t('btnTrainStart');
+    if (this._shareTimer) {
+      this.el.btnShare.textContent = this.i18n.t('shareCopied');
+    } else {
+      this.el.btnShare.textContent = this.i18n.t('shareBtn');
+    }
+    if (!this.el.copyToast.classList.contains('hidden')) {
+      this.el.copyToast.textContent = this.i18n.t('shareToast');
+    }
+
+    // Restablecer textos de hover dinámicos al idioma activo
+    this.el.beamHoverReadout.textContent = this.i18n.t('beamHoverDefault');
+    this.el.causalHoverReadout.textContent = this.i18n.t('causalHoverDefault');
+    this.el.mlpHoverReadout.textContent = this.i18n.t('mlpHoverDefault');
+    this.el.heatmapHoverReadout.textContent = this.i18n.t('heatmapUpperMask');
+
+    this._updatePromptPlaceholder();
+    this._selectLesson(this.activeLesson, false);
+    this._renderQuiz();
+    if (this.tourOpen) this._renderTourStep();
+
+    // Sincronizar también etiquetas construidas en paneles ocultos (p. ej. X-Ray / Train)
+    this._renderCorpusMeta();
+    this._refreshHiddenXrayLabels();
+
     if (shouldRender && this.model) this.renderAll();
+    else this._renderTelemetry();
+
+    if (!this._hydrating) this._syncUrlState(true);
+  }
+
+  _refreshHiddenXrayLabels() {
+    if (!this.model) return;
+    const edits = this.model.describeSurgery();
+    this.el.surgerySummaryReadout.textContent = edits.length
+      ? edits.join(' · ')
+      : this.i18n.t('noActiveSurgery');
+    this.el.layerSurgeryRows.querySelectorAll('.layer-row-box').forEach((box) => {
+      const l = Number(box.dataset.layer);
+      const titleEl = box.querySelector('.layer-row-title');
+      if (titleEl) titleEl.textContent = `${this.i18n.t('layerWord')} ${l + 1}`;
+    });
+    if (!this.model.hasActiveSurgery()) {
+      this.el.parallelDiffNote.textContent = this.i18n.t('parallelHintNone');
+    }
   }
 
   setTheme(theme, shouldRender = true) {
@@ -706,21 +1141,35 @@ class MicroGPTStudio {
     this.el.btnTheme.textContent =
       this.theme === 'light' ? this.i18n.t('themeDark') : this.i18n.t('themeLight');
     if (shouldRender && this.model) this.renderAll();
+    if (!this._hydrating) this._syncUrlState(true);
   }
 
   /* ------------------------------------------------------------------------
-     Compartir estado por URL #hash y Exportar / Importar .json
+     Estado compartible por URL (query + #hash con history.replaceState) y JSON
      ------------------------------------------------------------------------ */
-  _parseHashState() {
-    try {
-      const h = window.location.hash.replace(/^#/, '');
-      if (!h) return {};
-      const params = new URLSearchParams(h);
-      const out = {};
+  _parseUrlState() {
+    const out = {};
+    const applyParams = (raw) => {
+      if (!raw) return;
+      const params = new URLSearchParams(raw);
+      if (params.has('view')) {
+        const v = params.get('view');
+        if (v === 'guided' || v === 'lab') out.view = v;
+      }
       if (params.has('preset')) out.preset = params.get('preset');
       if (params.has('tab')) out.tab = params.get('tab');
-      if (params.has('lang')) out.lang = params.get('lang');
-      if (params.has('theme')) out.theme = params.get('theme');
+      if (params.has('lang')) {
+        const l = params.get('lang');
+        if (l === 'es' || l === 'en') out.lang = l;
+      }
+      if (params.has('theme')) {
+        const th = params.get('theme');
+        if (th === 'light' || th === 'dark') out.theme = th;
+      }
+      if (params.has('lesson')) {
+        const ls = Number(params.get('lesson'));
+        if (Number.isFinite(ls)) out.lesson = Math.max(0, Math.min(5, Math.round(ls)));
+      }
       if (params.has('prompt')) out.prompt = params.get('prompt');
       if (params.has('l')) out.layer = Number(params.get('l'));
       if (params.has('h')) out.head = Number(params.get('h'));
@@ -728,10 +1177,54 @@ class MicroGPTStudio {
       if (params.has('t')) out.temp = Number(params.get('t'));
       if (params.has('k')) out.topK = Number(params.get('k'));
       if (params.has('s')) out.surgery = params.get('s');
-      return out;
+    };
+    try {
+      applyParams(window.location.search.replace(/^\?/, ''));
+      applyParams(window.location.hash.replace(/^#/, ''));
     } catch {
       return {};
     }
+    return out;
+  }
+
+  _buildUrlParams() {
+    const params = new URLSearchParams();
+    params.set('view', this.viewMode);
+    params.set('lang', this.i18n.lang);
+    params.set('preset', this.presetId);
+    params.set('lesson', String(this.activeLesson));
+    params.set('tab', this.activeTab);
+    if (this.theme !== 'light') params.set('theme', this.theme);
+    if (this.promptText !== '') params.set('prompt', this.promptText);
+    if (this.activeLayer !== 0) params.set('l', String(this.activeLayer));
+    if (this.activeHead !== 0) params.set('h', String(this.activeHead));
+    if (this.temperature !== 0.65) params.set('t', this.temperature.toFixed(2));
+    if (this.topK !== 8) params.set('k', String(this.topK));
+    if (this.model) {
+      const surg = this._serializeCompactSurgery();
+      if (surg) params.set('s', surg);
+    }
+    return params;
+  }
+
+  _syncUrlState(immediate = false) {
+    if (this._hydrating) return;
+    const commit = () => {
+      try {
+        const params = this._buildUrlParams();
+        const nextHash = `#${params.toString()}`;
+        const basePath = window.location.pathname;
+        window.history.replaceState(null, '', `${basePath}${nextHash}`);
+      } catch {
+        // Ignorar en entornos sin history API
+      }
+    };
+    if (this._urlSyncTimer) {
+      clearTimeout(this._urlSyncTimer);
+      this._urlSyncTimer = null;
+    }
+    if (immediate) commit();
+    else this._urlSyncTimer = setTimeout(commit, 180);
   }
 
   _serializeCompactSurgery() {
@@ -770,31 +1263,49 @@ class MicroGPTStudio {
   }
 
   async _shareHashLink() {
-    const params = new URLSearchParams();
-    params.set('preset', this.presetId);
-    params.set('tab', this.activeTab);
-    params.set('lang', this.i18n.lang);
-    params.set('theme', this.theme);
-    params.set('prompt', this.promptText);
-    params.set('l', String(this.activeLayer));
-    params.set('h', String(this.activeHead));
-    params.set('pos', String(this.inspectedPos));
-    params.set('t', this.temperature.toFixed(2));
-    params.set('k', String(this.topK));
-    const surg = this._serializeCompactSurgery();
-    if (surg) params.set('s', surg);
-
-    const hash = `#${params.toString()}`;
-    window.history.replaceState(null, '', hash);
+    this._syncUrlState(true);
+    const url = window.location.href;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
     } catch {
-      // Portapapeles no disponible en contexto restringido
+      copied = false;
     }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // Portapapeles no disponible en contexto restringido
+      }
+    }
+
     this.el.btnShare.textContent = this.i18n.t('shareCopied');
-    setTimeout(() => {
+    this.el.btnShare.classList.add('is-copied');
+    if (this._shareTimer) clearTimeout(this._shareTimer);
+    this._shareTimer = setTimeout(() => {
+      this._shareTimer = null;
       this.el.btnShare.textContent = this.i18n.t('shareBtn');
-    }, 1800);
+      this.el.btnShare.classList.remove('is-copied');
+    }, 2000);
+
+    this.el.copyToast.textContent = this.i18n.t('shareToast');
+    this.el.copyToast.classList.remove('hidden');
+    if (this._toastTimer) clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      this._toastTimer = null;
+      this.el.copyToast.classList.add('hidden');
+    }, 2500);
   }
 
   _exportJson() {
@@ -837,13 +1348,14 @@ class MicroGPTStudio {
       this.el.promptInput.value = this.promptText;
       this._populateLayerHeadSelects();
       this._populateCausalTokenSelects();
+      this._renderCorpusMeta();
       this._syncToLastToken();
       this._lastKlScan = null;
       this._lastCausal = null;
-      this.statusText = `Importado: ${file.name} (${this.stepCount})`;
+      this._setStatus('statusImported', { name: file.name, steps: this.stepCount });
       this.renderAll();
     } catch (err) {
-      this.statusText = `Error JSON: ${err.message}`;
+      this._setStatus('statusImportError', { msg: err.message });
       this._renderTelemetry();
     } finally {
       ev.target.value = '';
@@ -851,10 +1363,12 @@ class MicroGPTStudio {
   }
 
   /* ------------------------------------------------------------------------
-     Contexto, generación, escaneo ΔKL, Rastreo Causal y Entrenamiento
+     Contexto (con normalización segura de vocabulario), generación y entrenamiento
      ------------------------------------------------------------------------ */
   _getContextIds() {
-    const raw = this.tokenizer.encode(this.promptText, { addBos: true });
+    this._promptAnalysis = normalizePromptForTokenizer(this.promptText, this.tokenizer);
+    const raw = this.tokenizer.encode(this._promptAnalysis.normalized, { addBos: true });
+    this._lastRawTokenCount = raw.length;
     const maxLen = this.model.config.blockSize;
     return raw.length > maxLen ? raw.slice(raw.length - maxLen) : raw;
   }
@@ -892,7 +1406,7 @@ class MicroGPTStudio {
     });
     if (tokenId === this.tokenizer.eosId) {
       this.stopGeneration();
-      this.statusText = '⟨EOS⟩ alcanzado';
+      this._setStatus('statusEos');
       this.renderAll();
       return false;
     }
@@ -903,6 +1417,7 @@ class MicroGPTStudio {
       this._lastKlScan = null;
       this._syncToLastToken();
       this.renderAll();
+      this._syncUrlState(false);
     }
     return true;
   }
@@ -942,8 +1457,10 @@ class MicroGPTStudio {
   }
 
   _runCausalNow() {
-    const cleanIds = this.tokenizer.encode(this.el.causalCleanInput.value, { addBos: true });
-    const corruptIds = this.tokenizer.encode(this.el.causalCorruptInput.value, { addBos: true });
+    const cleanNorm = normalizePromptForTokenizer(this.el.causalCleanInput.value, this.tokenizer).normalized;
+    const corruptNorm = normalizePromptForTokenizer(this.el.causalCorruptInput.value, this.tokenizer).normalized;
+    const cleanIds = this.tokenizer.encode(cleanNorm, { addBos: true });
+    const corruptIds = this.tokenizer.encode(corruptNorm, { addBos: true });
     const targetId = Number(this.el.causalTargetSelect.value);
     const foilId = Number(this.el.causalFoilSelect.value);
     if (!cleanIds.length || !corruptIds.length) return;
@@ -981,7 +1498,7 @@ class MicroGPTStudio {
     this.isTraining = true;
     this.el.btnTrainToggle.textContent = this.i18n.t('btnTrainPause');
     this.el.btnTrainToggle.classList.add('is-running');
-    this.statusText = this.i18n.lang === 'es' ? 'Entrenando en vivo (AdamW)…' : 'Training live (AdamW)…';
+    this._setStatus('statusTraining');
 
     const tick = () => {
       if (!this.isTraining) return;
@@ -1004,7 +1521,7 @@ class MicroGPTStudio {
     this._trainRaf = null;
     this.el.btnTrainToggle.textContent = this.i18n.t('btnTrainStart');
     this.el.btnTrainToggle.classList.remove('is-running');
-    this.statusText = `Pausado · paso ${this.stepCount}`;
+    this._setStatus('statusPaused', { step: this.stepCount });
     this.renderAll();
   }
 
@@ -1020,7 +1537,7 @@ class MicroGPTStudio {
       this.renderAll();
       if (left > 0) requestAnimationFrame(chunk);
       else {
-        this.statusText = `Ráfaga +${count} completada (paso ${this.stepCount})`;
+        this._setStatus('statusBurstDone', { count, step: this.stepCount });
         this._renderTelemetry();
       }
     };
@@ -1049,9 +1566,12 @@ class MicroGPTStudio {
     const vL = this.model.evaluateLoss(this.dataset.val.slice(0, 6));
     this.history = [{ step: 0, trainLoss: tL, valLoss: vL }];
 
-    this.promptText = this.dataset.lines[0].slice(0, Math.min(28, Math.max(6, Math.floor(this.dataset.lines[0].length * 0.6))));
+    this.promptText = this.dataset.lines[0].slice(
+      0,
+      Math.min(28, Math.max(6, Math.floor(this.dataset.lines[0].length * 0.6)))
+    );
     this.el.promptInput.value = this.promptText;
-    this.el.corpusMetaReadout.textContent = `${this.dataset.lines.length} secuencias · V=${this.tokenizer.vocabSize} BPE`;
+    this._renderCorpusMeta();
     this._populateLayerHeadSelects();
     this._populateCausalTokenSelects();
     this._syncToLastToken();
@@ -1061,10 +1581,13 @@ class MicroGPTStudio {
   }
 
   /* ------------------------------------------------------------------------
-     Renderizado de barra superior y cada una de las 6 pestañas
+     Renderizado de telemetría, asistente de vocabulario y las 6 pestañas
      ------------------------------------------------------------------------ */
   _renderTelemetry() {
-    if (!this.model || !this.tokenizer) return;
+    if (!this.model || !this.tokenizer) {
+      this.el.metricStatus.textContent = this._formatStatus();
+      return;
+    }
     const V = this.model.config.vocabSize;
     const base = Math.log(Math.max(2, V));
     const last = this.history[this.history.length - 1];
@@ -1076,9 +1599,103 @@ class MicroGPTStudio {
       this.el.metricPpl.textContent = Math.exp(last.trainLoss).toFixed(2);
     }
     this.el.metricBaseline.textContent = `${this.i18n.t('mBaselinePrefix')} ${base.toFixed(2)}`;
-    this.el.metricParams.textContent = `${this.model.parameterCount.toLocaleString('es-ES')} · V=${V}`;
+    const locale = this.i18n.lang === 'en' ? 'en-US' : 'es-ES';
+    this.el.metricParams.textContent = `${this.model.parameterCount.toLocaleString(locale)} · V=${V}`;
     this.el.metricArch.textContent = `${this.model.config.nLayers}L · ${this.model.config.nHeads}H · d=${this.model.config.dModel} · dFF=${this.model.config.dFF}`;
-    this.el.metricStatus.textContent = this.statusText;
+    this.el.metricStatus.textContent = this._formatStatus();
+  }
+
+  _renderPromptAssist(trace) {
+    const isEn = this.i18n.lang === 'en';
+    const examples = PRESET_QUICK_PROMPTS[this.presetId] || [];
+    this.el.promptExamples.innerHTML = '';
+    examples.forEach((ex) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `example-chip${this.promptText === ex.text ? ' is-active' : ''}`;
+      btn.textContent = isEn ? ex.labelEn : ex.labelEs;
+      btn.addEventListener('click', () => {
+        this.stopGeneration();
+        this.promptText = ex.text;
+        this.el.promptInput.value = ex.text;
+        this._lastKlScan = null;
+        this._syncToLastToken();
+        this._setStatus('statusCustomPrompt', { count: this._getContextIds().length });
+        this.renderAll();
+        this._syncUrlState(true);
+      });
+      this.el.promptExamples.appendChild(btn);
+    });
+
+    const supportedChars = getSupportedChars(this.tokenizer);
+    this.el.btnToggleAlphabet.textContent = this.i18n.t('vocabAllowedToggle', { n: supportedChars.length });
+    this.el.promptAllowedChars.textContent = `${this.i18n.t('vocabAllowedPrefix')} ${formatAllowedChars(this.tokenizer)}`;
+
+    const analysis = this._promptAnalysis || normalizePromptForTokenizer(this.promptText, this.tokenizer);
+    const fb = this.el.promptVocabFeedback;
+    fb.classList.remove('is-norm', 'is-warn');
+
+    const lines = [];
+    if (analysis.hasUnsupported) {
+      fb.classList.add('is-warn');
+      const badPills = analysis.unsupportedChars
+        .map((c) => `<span class="vocab-char-pill is-bad">${escapeHtml(formatVisibleChar(c))}</span>`)
+        .join('');
+      lines.push(
+        `<div class="vocab-feedback-line"><strong>${escapeHtml(this.i18n.t('vocabUnsupportedPrefix'))}</strong> ${badPills}</div>`
+      );
+      if (!analysis.normalized.length && this.promptText.trim().length > 0) {
+        lines.push(`<div class="vocab-feedback-line">${escapeHtml(this.i18n.t('vocabEmptyWarn'))}</div>`);
+      }
+      lines.push(
+        `<div class="vocab-feedback-line muted-note">${escapeHtml(
+          this.i18n.t('vocabUnsupportedHint', { n: supportedChars.length })
+        )}</div>`
+      );
+    }
+
+    if (analysis.hasNormalizations) {
+      if (!analysis.hasUnsupported) fb.classList.add('is-norm');
+      const normPills = analysis.normalizations
+        .slice(0, 12)
+        .map(
+          (p) =>
+            `<span class="vocab-char-pill">${escapeHtml(formatVisibleChar(p.from))}→${escapeHtml(formatVisibleChar(p.to))}</span>`
+        )
+        .join('');
+      lines.push(
+        `<div class="vocab-feedback-line"><strong>${escapeHtml(this.i18n.t('vocabNormPrefix'))}</strong> ${normPills}</div>`
+      );
+    }
+
+    if (analysis.hasUnsupported || analysis.hasNormalizations) {
+      const previewHtml = analysis.segments
+        .map((seg) => {
+          const safe = escapeHtml(seg.text);
+          if (seg.kind === 'unsupported') return `<span class="vocab-seg-bad">${safe}</span>`;
+          if (seg.kind === 'normalized') return `<span class="vocab-seg-norm">${safe}</span>`;
+          return safe;
+        })
+        .join('');
+      lines.push(`<div class="vocab-preview">${previewHtml}</div>`);
+    } else {
+      lines.push(
+        `<div class="vocab-feedback-line">${escapeHtml(this.i18n.t('vocabOkNote', { count: trace.T }))}</div>`
+      );
+    }
+
+    if (this._lastRawTokenCount > this.model.config.blockSize) {
+      lines.push(
+        `<div class="vocab-feedback-line muted-note">${escapeHtml(
+          this.i18n.t('vocabTruncatedNote', {
+            max: this.model.config.blockSize,
+            total: this._lastRawTokenCount,
+          })
+        )}</div>`
+      );
+    }
+
+    fb.innerHTML = lines.join('');
   }
 
   _renderTokenRibbon(trace) {
@@ -1101,16 +1718,17 @@ class MicroGPTStudio {
       this.el.tokenRibbon.appendChild(btn);
     });
     const tokStr = this.tokenizer.formatToken(trace.ids[this.inspectedPos]);
-    this.el.tokenPosReadout.textContent = `t = ${this.inspectedPos} ("${tokStr}") · ${trace.T} tokens BPE`;
+    this.el.tokenPosReadout.textContent = `t = ${this.inspectedPos} ("${tokStr}") · ${this.i18n.t('tokenPosSuffix', { count: trace.T })}`;
   }
 
   _renderExploreTab(trace, baseTrace) {
     this.el.exploreLayerSelect.value = String(this.activeLayer);
     this.el.exploreHeadSelect.value = String(this.activeHead);
     const hScale = this.model.surgery.headScales[this.activeLayer][this.activeHead];
-    this.el.exploreHeadTag.textContent = `L${this.activeLayer + 1}·H${this.activeHead + 1}${hScale !== 1 ? ` (${hScale}×)` : ''}`;
+    const effScale = hScale * this.model.surgery.layerAttnScale[this.activeLayer];
+    this.el.exploreHeadTag.textContent = `L${this.activeLayer + 1}·H${this.activeHead + 1}${effScale !== 1 ? ` (${effScale}×)` : ''}`;
 
-    // Resumen en lenguaje cotidiano: ¿a qué pista anterior está mirando más esta cabeza?
+    // Narrador en lenguaje llano 100% bilingüe
     if (this.el.arcPlainSummary) {
       const t = this.inspectedPos;
       const rowOff = this.activeHead * trace.T * trace.T + t * trace.T;
@@ -1127,13 +1745,15 @@ class MicroGPTStudio {
       const kTok = this.tokenizer.formatToken(trace.ids[bestS]);
       const pct = Math.round(Math.max(0, bestW) * 100);
       this.el.arcPlainSummary.textContent =
-        this.i18n.lang === 'en'
-          ? hScale === 0
-            ? `L${this.activeLayer + 1}·H${this.activeHead + 1} is muted (0×) — its reading focus is currently turned off.`
-            : `After "${qTok}", head L${this.activeLayer + 1}·H${this.activeHead + 1} focuses most on "${kTok}" (${pct}%).`
-          : hScale === 0
-            ? `L${this.activeLayer + 1}·H${this.activeHead + 1} está apagada (0×): su foco de lectura está silenciado.`
-            : `Para decidir qué sigue tras "${qTok}", L${this.activeLayer + 1}·H${this.activeHead + 1} mira sobre todo a "${kTok}" (${pct}%).`;
+        effScale === 0
+          ? this.i18n.t('arcNarratorMuted', { l: this.activeLayer + 1, h: this.activeHead + 1 })
+          : this.i18n.t('arcNarratorFocus', {
+              qTok,
+              kTok,
+              l: this.activeLayer + 1,
+              h: this.activeHead + 1,
+              pct,
+            });
     }
 
     renderAttentionArcs(this.el.arcsSvg, {
@@ -1176,7 +1796,7 @@ class MicroGPTStudio {
       }
       this.el.surgeryDeltaBanner.classList.remove('hidden');
       this.el.surgeryDeltaBanner.innerHTML =
-        `<strong>Cirugía activa:</strong> <span class="mono">D<sub>KL</sub> = ${kl.toFixed(3)} bits</span> · ` +
+        `<strong>${escapeHtml(this.i18n.t('surgeryActiveLabel'))}</strong> <span class="mono">D<sub>KL</sub> = ${kl.toFixed(3)} bits</span> · ` +
         `Top-1: <span class="mono">${escapeHtml(this.tokenizer.formatToken(bTop))} → ${escapeHtml(this.tokenizer.formatToken(cTop))}</span>`;
     } else {
       this.el.surgeryDeltaBanner.classList.add('hidden');
@@ -1210,6 +1830,7 @@ class MicroGPTStudio {
         this.el.promptInput.value = this.promptText;
         this._syncToLastToken();
         this.renderAll();
+        this._syncUrlState(true);
       });
       this.el.nextTokenBars.appendChild(btn);
     });
@@ -1225,6 +1846,7 @@ class MicroGPTStudio {
       tree,
       tokenizer: this.tokenizer,
       hoverEl: this.el.beamHoverReadout,
+      lang: this.i18n.lang,
       onApplyPath: (pathIds) => {
         const addition = this.tokenizer.decode(pathIds);
         if (!addition) return;
@@ -1232,6 +1854,7 @@ class MicroGPTStudio {
         this.el.promptInput.value = this.promptText;
         this._syncToLastToken();
         this.renderAll();
+        this._syncUrlState(true);
       },
     });
   }
@@ -1242,7 +1865,9 @@ class MicroGPTStudio {
     this.el.atlasDims.textContent = `${nLayers} × ${nHeads}`;
     this.el.xrayActiveHead.textContent = `L${this.activeLayer + 1}·H${this.activeHead + 1}`;
     this.el.btnResetSurgery.classList.toggle('hidden', edits.length === 0);
-    this.el.surgerySummaryReadout.textContent = edits.length ? edits.join(' · ') : 'Sin cirugía activa';
+    this.el.surgerySummaryReadout.textContent = edits.length
+      ? edits.join(' · ')
+      : this.i18n.t('noActiveSurgery');
 
     // Reconstruir controles por capa y cabeza
     const key = `${nLayers}x${nHeads}`;
@@ -1257,7 +1882,7 @@ class MicroGPTStudio {
 
         const headBar = document.createElement('div');
         headBar.className = 'layer-row-head';
-        headBar.innerHTML = `<strong class="mono">Capa ${l + 1}</strong>`;
+        headBar.innerHTML = `<strong class="mono layer-row-title"></strong>`;
 
         const blockBtns = document.createElement('div');
         blockBtns.className = 'btn-group';
@@ -1269,6 +1894,7 @@ class MicroGPTStudio {
           const cur = this.model.surgery.layerAttnScale[l];
           this.model.surgery.layerAttnScale[l] = cur === 1 ? 0 : cur === 0 ? 2 : 1;
           this.renderAll();
+          this._syncUrlState(true);
         });
 
         const mlpBtn = document.createElement('button');
@@ -1279,6 +1905,7 @@ class MicroGPTStudio {
           const cur = this.model.surgery.layerMlpScale[l];
           this.model.surgery.layerMlpScale[l] = cur === 1 ? 0 : cur === 0 ? 2 : 1;
           this.renderAll();
+          this._syncUrlState(true);
         });
 
         blockBtns.appendChild(attnBtn);
@@ -1291,6 +1918,7 @@ class MicroGPTStudio {
           const tile = document.createElement('div');
           tile.className = 'head-tile';
           tile.dataset.head = String(h);
+          tile.tabIndex = 0;
           tile.innerHTML = `
             <div class="head-tile-top mono"><span>L${l + 1}·H${h + 1}</span><span class="head-peak"></span></div>
             <canvas width="64" height="64"></canvas>
@@ -1301,6 +1929,18 @@ class MicroGPTStudio {
             this.activeHead = h;
             this._autoPickBestKey();
             this.renderAll();
+            this._syncUrlState(true);
+          });
+          tile.addEventListener('keydown', (ev) => {
+            if (ev.target !== tile) return;
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              this.activeLayer = l;
+              this.activeHead = h;
+              this._autoPickBestKey();
+              this.renderAll();
+              this._syncUrlState(true);
+            }
           });
           tile.querySelector('.head-btn').addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -1309,6 +1949,7 @@ class MicroGPTStudio {
             this.activeLayer = l;
             this.activeHead = h;
             this.renderAll();
+            this._syncUrlState(true);
           });
           grid.appendChild(tile);
         }
@@ -1319,11 +1960,15 @@ class MicroGPTStudio {
       }
     }
 
-    // Actualizar estados de capa y mini-mapas de cabezas
+    // Actualizar estados de capa y mini-mapas de cabezas (incluyendo etiquetas traducidas)
+    const layerWord = this.i18n.t('layerWord');
     this.el.layerSurgeryRows.querySelectorAll('.layer-row-box').forEach((box) => {
       const l = Number(box.dataset.layer);
       const aScale = this.model.surgery.layerAttnScale[l];
       const mScale = this.model.surgery.layerMlpScale[l];
+
+      const titleEl = box.querySelector('.layer-row-title');
+      if (titleEl) titleEl.textContent = `${layerWord} ${l + 1}`;
 
       const aBtn = box.querySelector('[data-kind="attn"]');
       aBtn.textContent = aScale === 0 ? 'Attn 0× OFF' : aScale > 1 ? `Attn ${aScale}×` : 'Attn 1×';
@@ -1370,6 +2015,7 @@ class MicroGPTStudio {
     if (!this._lastKlScan) this._runKlScan();
     const scan = this._lastKlScan;
     const maxKl = Math.max(0.05, ...scan.heads.map((h) => h.kl));
+    const barTitle = this.i18n.t('scannerBarTitle');
     this.el.klScannerBars.innerHTML = '';
     scan.heads.forEach((item) => {
       const btn = document.createElement('button');
@@ -1381,13 +2027,14 @@ class MicroGPTStudio {
         <span class="scan-track"><span class="scan-fill${item.topChanged ? ' is-high' : ''}" style="width:${pct}%"></span></span>
         <span>${item.kl.toFixed(2)} b${item.topChanged ? ' !' : ''}</span>
       `;
-      btn.title = 'Clic para silenciar (0×) o restaurar esta cabeza';
+      btn.title = barTitle;
       btn.addEventListener('click', () => {
         const cur = this.model.surgery.headScales[item.layer][item.head];
         this.model.surgery.headScales[item.layer][item.head] = cur === 0 ? 1 : 0;
         this.activeLayer = item.layer;
         this.activeHead = item.head;
         this.renderAll();
+        this._syncUrlState(true);
       });
       this.el.klScannerBars.appendChild(btn);
     });
@@ -1413,10 +2060,10 @@ class MicroGPTStudio {
     renderTokList(this.el.parallelOrig, par.original, -1);
     renderTokList(this.el.parallelEdit, par.edited, par.firstDiff);
     this.el.parallelDiffNote.textContent = !this.model.hasActiveSurgery()
-      ? 'Silencia una cabeza, capa o neurona MLP para contrastar la divergencia paralela.'
+      ? this.i18n.t('parallelHintNone')
       : par.firstDiff === -1
-        ? 'Las continuaciones coinciden con esta semilla; prueba silenciar una cabeza con mayor ΔKL.'
-        : `Primera divergencia en el token generado #${par.firstDiff + 1} (semilla ${this.parallelSeed}).`;
+        ? this.i18n.t('parallelHintSame')
+        : this.i18n.t('parallelHintDiff', { idx: par.firstDiff + 1, seed: this.parallelSeed });
 
     // Microscopio Q·K·V
     const t = this.inspectedPos;
@@ -1470,18 +2117,36 @@ class MicroGPTStudio {
       if (actSlice[i] > 0.05) activeN++;
       maxAct = Math.max(maxAct, Math.abs(actSlice[i]));
     }
-    this.el.mlpStatsReadout.textContent = `Capa ${this.activeLayer + 1} · activas (>0.05): ${activeN}/${dFF} (${Math.round((activeN / dFF) * 100)}%)`;
+    this.el.mlpStatsReadout.textContent = this.i18n.t('mlpStatsTpl', {
+      l: this.activeLayer + 1,
+      active: activeN,
+      total: dFF,
+      pct: Math.round((activeN / dFF) * 100),
+    });
 
     this.el.mlpNeurons.innerHTML = '';
     for (let i = 0; i < dFF; i++) {
       const scN = nScales[i];
       const { bg } = divergingColor(actSlice[i], maxAct, isDark);
-      const cell = document.createElement('div');
+      const cell = document.createElement('button');
+      cell.type = 'button';
       cell.className = `mlp-cell${scN === 0 ? ' is-off' : scN > 1 ? ' is-boost' : ''}`;
       cell.style.backgroundColor = bg;
-      cell.title = `Neurona #${i} (${scN}×): pre=${preSlice[i].toFixed(3)}, GELU=${actSlice[i].toFixed(3)}`;
+      cell.title = this.i18n.t('mlpNeuronTitle', {
+        i,
+        scale: scN,
+        pre: preSlice[i].toFixed(3),
+        act: actSlice[i].toFixed(3),
+      });
+      cell.setAttribute('aria-label', cell.title);
       cell.addEventListener('mouseenter', () => {
-        this.el.mlpHoverReadout.textContent = `L${this.activeLayer + 1} Neurona #${i} (${scN}×) · pre=${preSlice[i].toFixed(3)} → GELU=${actSlice[i].toFixed(3)} (clic para 0× / 2× / 1×)`;
+        this.el.mlpHoverReadout.textContent = this.i18n.t('mlpNeuronHover', {
+          l: this.activeLayer + 1,
+          i,
+          scale: scN,
+          pre: preSlice[i].toFixed(3),
+          act: actSlice[i].toFixed(3),
+        });
       });
       cell.addEventListener('click', () => {
         nScales[i] = scN === 1 ? 0 : scN === 0 ? 2 : 1;
@@ -1499,11 +2164,10 @@ class MicroGPTStudio {
     const res = this._lastCausal;
     const tName = this.tokenizer.formatToken(res.targetId);
     const fName = this.tokenizer.formatToken(res.foilId);
-    const isEn = this.i18n.lang === 'en';
     this.el.causalSummaryStrip.innerHTML =
-      `<span>${isEn ? 'Target' : 'Objetivo'}: <strong>"${escapeHtml(tName)}"</strong> vs ${isEn ? 'Foil' : 'Contraste'}: <strong>"${escapeHtml(fName)}"</strong></span>` +
-      `<span>${isEn ? 'Clean Δ' : 'Δ limpio'}: <strong>${res.cleanDiff >= 0 ? '+' : ''}${res.cleanDiff.toFixed(2)}</strong> (P=${(res.cleanProbs.target * 100).toFixed(1)}%)</span>` +
-      `<span>${isEn ? 'Corrupt Δ' : 'Δ corrupto'}: <strong>${res.corruptDiff >= 0 ? '+' : ''}${res.corruptDiff.toFixed(2)}</strong> (P=${(res.corruptProbs.target * 100).toFixed(1)}%)</span>`;
+      `<span>${escapeHtml(this.i18n.t('causalTargetWord'))}: <strong>"${escapeHtml(tName)}"</strong> vs ${escapeHtml(this.i18n.t('causalFoilWord'))}: <strong>"${escapeHtml(fName)}"</strong></span>` +
+      `<span>${escapeHtml(this.i18n.t('causalCleanDelta'))}: <strong>${res.cleanDiff >= 0 ? '+' : ''}${res.cleanDiff.toFixed(2)}</strong> (P=${(res.cleanProbs.target * 100).toFixed(1)}%)</span>` +
+      `<span>${escapeHtml(this.i18n.t('causalCorruptDelta'))}: <strong>${res.corruptDiff >= 0 ? '+' : ''}${res.corruptDiff.toFixed(2)}</strong> (P=${(res.corruptProbs.target * 100).toFixed(1)}%)</span>`;
 
     this._causalGeom = drawCausalMatrix(this.el.causalMatrixCanvas, res, this.tokenizer);
 
@@ -1543,7 +2207,8 @@ class MicroGPTStudio {
             `<div class="lens-pill mono" style="background:rgba(27,77,137,${(rank === 0 ? 0.08 + c.prob * 0.28 : 0.03 + c.prob * 0.12).toFixed(2)})"><span>${escapeHtml(this.tokenizer.formatToken(c.id))}</span><span>${(c.prob * 100).toFixed(1)}%</span></div>`
         )
         .join('');
-      row.innerHTML = `<div><strong>${st.label}</strong><div class="muted-note mono">H=${st.entropy.toFixed(2)}b</div></div><div class="lens-candidates">${pills}</div>`;
+      const stageLabel = this._formatStageLabel(st.id, st.label);
+      row.innerHTML = `<div><strong>${escapeHtml(stageLabel)}</strong><div class="muted-note mono">H=${st.entropy.toFixed(2)}b</div></div><div class="lens-candidates">${pills}</div>`;
       this.el.logitLensStages.appendChild(row);
     });
 
@@ -1573,12 +2238,18 @@ class MicroGPTStudio {
       tokenizer: this.tokenizer,
       activeIds: trace.ids,
     });
-    this._renderNeighborsFor(trace.ids[this.inspectedPos]);
+    const tokId = this._lastPcaTokenId ?? trace.ids[this.inspectedPos];
+    this._renderNeighborsFor(tokId);
   }
 
   _renderNeighborsFor(tokenId) {
+    this._lastPcaTokenId = tokenId;
     const tokStr = this.tokenizer.formatToken(tokenId);
-    this.el.pcaHoverReadout.textContent = `Token #${tokenId} "${tokStr}" · similitud coseno en R^${this.model.config.dModel}`;
+    this.el.pcaHoverReadout.textContent = this.i18n.t('pcaHoverToken', {
+      id: tokenId,
+      tok: tokStr,
+      d: this.model.config.dModel,
+    });
     const nbrs = cosineNearestNeighbors(this.model, tokenId, 8);
     this.el.pcaNeighborsList.innerHTML = '';
     nbrs.forEach((n) => {
@@ -1590,6 +2261,7 @@ class MicroGPTStudio {
   }
 
   _renderTrainTab(trace) {
+    this._renderCorpusMeta();
     drawLossChart(this.el.lossChart, this.history, this.model.config.vocabSize);
 
     const { nLayers, nHeads } = this.model.config;
@@ -1631,6 +2303,7 @@ class MicroGPTStudio {
     }
 
     this._renderTelemetry();
+    this._renderPromptAssist(trace);
     this._renderTokenRibbon(trace);
 
     if (this.activeTab === 'explore') this._renderExploreTab(trace, baseTrace);
