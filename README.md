@@ -1,12 +1,14 @@
 # Micro-GPT · Caja de Cristal
 
-[Panel del portafolio](https://andres-dlt.github.io/?lang=es) · [Ver ficha de micro-gpt-cristal](https://andres-dlt.github.io/?lang=es&q=micro-gpt-cristal)
+**[Explorar el modelo](https://andres-dlt.github.io/micro-gpt-cristal/)** · [Ficha en el portafolio](https://andres-dlt.github.io/?lang=es&q=micro-gpt-cristal)
+
+Sigue un token a través de las capas. Cada capa modifica su representación usando el contexto anterior. Al proyectar esas representaciones sobre el vocabulario puedes observar cuándo empieza a destacar una predicción y después comprobar qué cambia al intervenir en el cálculo.
 
 [Código](#guía-del-código) · [Inicio local](#ejecutar-en-local) · [Validación numérica](#validación-numérica) · [Proyectos relacionados](#proyectos-relacionados)
 
 **¿En qué capa aprende un Transformer a devolver la variable correcta?** Caja de Cristal permite seguir una predicción desde sus tokens, intervenir en una cabeza de atención y medir cuánto cambia el resultado. Está pensado para quienes estudian interpretabilidad y quieren experimentar con el modelo completo en su navegador.
 
-[**Abrir el laboratorio**](https://andres-dlt.github.io/micro-gpt-cristal/) · [Transformer en JavaScript](src/transformer.js) · [Referencia en Python](python/micro_gpt.py) · [Pruebas](test/suite.test.mjs)
+[Transformer en JavaScript](src/transformer.js) · [Referencia en Python](python/micro_gpt.py) · [Pruebas](test/suite.test.mjs)
 
 ## Guía del código
 
