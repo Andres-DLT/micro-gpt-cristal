@@ -1,6 +1,6 @@
 # Micro-GPT · Caja de Cristal
 
-**[Explorar el modelo](https://andres-dlt.github.io/micro-gpt-cristal/)** · [Ficha en el portafolio](https://andres-dlt.github.io/?lang=es&q=micro-gpt-cristal)
+**[Explorar el modelo](https://andres-dlt.github.io/micro-gpt-cristal/)** · [Ficha en el portafolio](https://andres-dlt.github.io/?lang=es&q=micro-gpt-cristal) · [English guide](README.en.md)
 
 Sigue un token a través de las capas. Cada capa modifica su representación usando el contexto anterior. Al proyectar esas representaciones sobre el vocabulario puedes observar cuándo empieza a destacar una predicción y después comprobar qué cambia al intervenir en el cálculo.
 
@@ -141,6 +141,8 @@ npm run train-presets
 ```
 
 ## Validación numérica
+
+La prueba de paridad ejecuta el modelo de referencia con `python` en Windows y `python3` en macOS y Linux. Si tienes varios intérpretes, define `PYTHON` con la ruta del ejecutable de Python 3.12 o posterior. En PowerShell puedes usar `$env:PYTHON = (Get-Command python).Source`. En los ejemplos de este documento sustituye `python3` por `python` si corresponde.
 
 ```bash
 npm test

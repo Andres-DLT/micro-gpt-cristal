@@ -249,7 +249,7 @@ test('7. Paridad numérica 1:1 Python ↔ JS (maxLogitDiff < 1e-4) sobre los 3 p
     const jsLastLogits = jsTrace.logits.subarray((jsTrace.T - 1) * V, jsTrace.T * V);
 
     const pyStdout = execFileSync(
-      'python3',
+      process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
       [
         path.join(ROOT, 'python/micro_gpt.py'),
         '--presets',
