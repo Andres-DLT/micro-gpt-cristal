@@ -2,6 +2,8 @@
 
 [Panel del portafolio](https://andres-dlt.github.io/?lang=es) · [Ver ficha de micro-gpt-cristal](https://andres-dlt.github.io/?lang=es&q=micro-gpt-cristal)
 
+[Código](#guía-del-código) · [Inicio local](#ejecutar-en-local) · [Validación numérica](#validación-numérica) · [Proyectos relacionados](#proyectos-relacionados)
+
 **¿En qué capa aprende un Transformer a devolver la variable correcta?** Caja de Cristal permite seguir una predicción desde sus tokens, intervenir en una cabeza de atención y medir cuánto cambia el resultado. Está pensado para quienes estudian interpretabilidad y quieren experimentar con el modelo completo en su navegador.
 
 [**Abrir el laboratorio**](https://andres-dlt.github.io/micro-gpt-cristal/) · [Transformer en JavaScript](src/transformer.js) · [Referencia en Python](python/micro_gpt.py) · [Pruebas](test/suite.test.mjs)
@@ -9,6 +11,10 @@
 ## Guía del código
 
 Sigue una predicción desde la tokenización en [`src/bpe.js`](src/bpe.js) hasta [`src/transformer.js`](src/transformer.js). Para estudiar una intervención, revisa [`src/interpretability.js`](src/interpretability.js) y compara las salidas conservando el mismo texto de entrada y modelo.
+
+### Comprobación práctica
+
+Para reproducir una predicción, conserva el modelo, el texto exacto y la posición del token observado. Antes de comparar Python y JavaScript, comprueba que usan el mismo vocabulario y los mismos pesos. Un salto de línea adicional puede cambiar la entrada.
 
 ## Experimento · seguir la variable `total`
 
