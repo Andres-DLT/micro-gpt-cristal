@@ -790,6 +790,7 @@ class MicroGPTStudio {
     document.querySelectorAll('.lesson-tab').forEach((tab) => {
       const ti = Number(tab.dataset.lesson);
       tab.classList.toggle('is-active', ti === this.activeLesson);
+      tab.setAttribute('aria-pressed', String(ti === this.activeLesson));
       tab.classList.toggle('is-done', this.lessonsDone.has(ti));
     });
     if (syncUrl && !this._hydrating) this._syncUrlState(true);
@@ -1009,7 +1010,7 @@ class MicroGPTStudio {
 
     this.el.tourDots.forEach((dot, idx) => {
       dot.classList.toggle('is-active', idx === s);
-      dot.setAttribute('aria-selected', String(idx === s));
+      dot.setAttribute('aria-current', idx === s ? 'step' : 'false');
     });
 
     if (s === 0) {

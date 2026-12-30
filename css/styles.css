@@ -1703,8 +1703,8 @@ body[data-view='guided'] .telemetry-strip { grid-template-columns: repeat(4, min
 }
 
 .tour-dot {
-  width: 10px;
-  height: 10px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: 99px;
   border: 1px solid var(--border-strong);
@@ -1713,7 +1713,6 @@ body[data-view='guided'] .telemetry-strip { grid-template-columns: repeat(4, min
 }
 
 .tour-dot.is-active {
-  width: 24px;
   background: var(--cobalt);
   border-color: var(--cobalt);
 }
